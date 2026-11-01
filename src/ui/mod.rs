@@ -248,6 +248,7 @@ impl App {
                     }
                     Mode::Popover => self.close(ctx, UiExit::Open(Mode::Full)),
                 },
+                TrayMsg::CheckUpdates | TrayMsg::UpdateFound => {}
                 TrayMsg::Click => {
                     if self.mode == Mode::Popover {
                         self.close(ctx, UiExit::Closed);

@@ -31,12 +31,14 @@ pub struct Config {
     /// Software lighting layers (bottom first), streamed by the tray app.
     pub layers: Vec<crate::lighting::Layer>,
     pub layers_on: bool,
+    /// Install new GitHub releases automatically (checked at start and every 12 h).
+    pub auto_update: bool,
     pub macros: Vec<Macro>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { close_to_tray: true, low_battery_toast: true, battery_levels: Vec::new(), full_charge_toast: false, layers: Vec::new(), layers_on: false, macros: Vec::new() }
+        Self { close_to_tray: true, low_battery_toast: true, battery_levels: Vec::new(), full_charge_toast: false, layers: Vec::new(), layers_on: false, auto_update: true, macros: Vec::new() }
     }
 }
 

@@ -1330,6 +1330,9 @@ impl App {
                         }
                     }
                 });
+                if setting(ui, "Install updates automatically", "Checks GitHub at start and every 12 hours. Tray menu > Check for updates checks now.", &mut self.cfg.auto_update) {
+                    self.cfg.save();
+                }
                 if setting(ui, "Fully charged notification", "Windows notification when the mouse reaches 100% on the charger.", &mut self.cfg.full_charge_toast) {
                     self.cfg.save();
                 }

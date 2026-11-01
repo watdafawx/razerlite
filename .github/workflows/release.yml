@@ -29,6 +29,8 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target\release\razerlite.exe dist\razerlite.exe
           $v = "${{ github.ref_name }}".TrimStart('v')
+          $h = (Get-FileHash dist\razerlite.exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Path dist\SHA256SUMS.txt -Value "$h  razerlite.exe" -NoNewline
           Compress-Archive -Path dist\razerlite.exe, README.md, LICENSE -DestinationPath "dist\razerlite-$v-win64.zip"
       - name: Publish
         shell: pwsh
@@ -40,4 +42,4 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             gh release create $v --title "RazerLite $($v.TrimStart('v'))" --generate-notes
           }
-          gh release upload $v dist\razerlite.exe "dist\razerlite-$($v.TrimStart('v'))-win64.zip" --clobber
+          gh release upload $v dist\razerlite.exe dist\SHA256SUMS.txt "dist\razerlite-$($v.TrimStart('v'))-win64.zip" --clobber

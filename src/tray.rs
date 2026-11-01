@@ -21,6 +21,8 @@ pub enum TrayMsg {
     Open,
     ToggleAutostart,
     Quit,
+    CheckUpdates,
+    UpdateFound,
     /// From a second instance or the dev MCP server
     Show(Mode),
 }
@@ -159,9 +161,10 @@ pub fn run(shared: Arc<Shared>, open_first: Option<Mode>) {
     let menu = Menu::new();
     let open = MenuItem::new("Open RazerLite", true, None);
     let autostart = CheckMenuItem::new("Start with Windows", true, crate::config::autostart_enabled(), None);
+    let updates = MenuItem::new(format!("Check for updates (v{})", env!("CARGO_PKG_VERSION")), true, None);
     let quit = MenuItem::new("Quit", true, None);
-    let _ = menu.append_items(&[&open, &autostart, &PredefinedMenuItem::separator(), &quit]);
-    let ids = (open.id().clone(), autostart.id().clone(), quit.id().clone());
+    let _ = menu.append_items(&[&open, &autostart, &updates, &PredefinedMenuItem::separator(), &quit]);
+    let ids = (open.id().clone(), autostart.id().clone(), quit.id().clone(), updates.id().clone());
 
     let icon = TrayIconBuilder::new()
         .with_icon(make_icon(0))
@@ -177,7 +180,7 @@ pub fn run(shared: Arc<Shared>, open_first: Option<Mode>) {
         TrayIconEvent::DoubleClick { button: MouseButton::Left, .. } => post(TrayMsg::Double),
         _ => {}
     }));
-    let (oid, aid, qid) = ids;
+    let (oid, aid, qid, uid) = ids;
     MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
         if e.id == oid {
             post(TrayMsg::Open)
@@ -185,6 +188,8 @@ pub fn run(shared: Arc<Shared>, open_first: Option<Mode>) {
             post(TrayMsg::ToggleAutostart)
         } else if e.id == qid {
             post(TrayMsg::Quit)
+        } else if e.id == uid {
+            std::thread::spawn(|| crate::update::check_now(true));
         }
     }));
     // Device changes: refresh tooltip/icon from the main thread.
@@ -264,6 +269,19 @@ pub fn run(shared: Arc<Shared>, open_first: Option<Mode>) {
                 TrayMsg::Show(m) => next = Some(m),
                 TrayMsg::ToggleAutostart => toggle_autostart(),
                 TrayMsg::Quit => break 'main,
+                TrayMsg::CheckUpdates => {
+                    std::thread::spawn(|| crate::update::check_now(true));
+                }
+                TrayMsg::UpdateFound => {
+                    if let Some(u) = crate::update::FOUND.lock().unwrap().take() {
+                        if crate::config::Config::load().auto_update && !crate::update::is_dev_build() {
+                            crate::state::toast("Updating RazerLite", &format!("Installing {}...", u.version));
+                            crate::update::install(u);
+                        } else {
+                            crate::state::toast("RazerLite update available", &format!("{} is out. Turn on auto-update in Settings, or download it from GitHub.", u.version));
+                        }
+                    }
+                }
             }
             let _ = open_mode;
         }
@@ -391,8 +409,17 @@ pub fn set_autostart_check(on: bool) {
 
 // ---------------------------------------------------------------- single instance
 
+/// Like `claim_single_instance`, but doesn't ask the other copy to show its window.
+pub fn claim_single_instance_quiet() -> bool {
+    claim(false)
+}
+
 /// Returns false if another RazerLite is running (and asks it to show its window).
 pub fn claim_single_instance() -> bool {
+    claim(true)
+}
+
+fn claim(signal: bool) -> bool {
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows_sys::Win32::System::Threading::*;
     let name: Vec<u16> = "Local\\RazerLite.Instance\0".encode_utf16().collect();
@@ -400,6 +427,10 @@ pub fn claim_single_instance() -> bool {
     unsafe {
         let m = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
         if !m.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
+            windows_sys::Win32::Foundation::CloseHandle(m);
+            if !signal {
+                return false;
+            }
             let ev = OpenEventW(EVENT_MODIFY_STATE, 0, ev_name.as_ptr());
             if !ev.is_null() {
                 SetEvent(ev);

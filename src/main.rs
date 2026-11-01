@@ -9,6 +9,7 @@ mod mcp;
 mod proto;
 mod state;
 mod tray;
+mod update;
 mod ui;
 
 const USAGE: &str = "razerlite [--tray] [--popover] [--demo] [--dev-mcp] | --mcp
@@ -66,8 +67,20 @@ fn main() {
 
     // Tray process. Demo/dev runs may sit next to the user's real RazerLite.
     let dev = has("--dev-mcp");
-    if !demo && !dev && !tray::claim_single_instance() {
+    if has("--after-update") {
+        // The old version is still quitting: wait for it to release the instance lock.
+        let t = std::time::Instant::now();
+        while !tray::claim_single_instance_quiet() && t.elapsed() < std::time::Duration::from_secs(15) {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        update::cleanup();
+        state::toast("RazerLite updated", &format!("Now on v{}.", env!("CARGO_PKG_VERSION")));
+    } else if !demo && !dev && !tray::claim_single_instance() {
         return;
+    }
+    if !demo && !dev {
+        update::cleanup();
+        update::spawn();
     }
     let mut child_args = Vec::new();
     if demo {
