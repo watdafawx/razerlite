@@ -189,7 +189,7 @@ pub fn run(shared: Arc<Shared>, open_first: Option<Mode>) {
         } else if e.id == qid {
             post(TrayMsg::Quit)
         } else if e.id == uid {
-            std::thread::spawn(|| crate::update::check_now(true));
+            post(TrayMsg::CheckUpdates)
         }
     }));
     // Device changes: refresh tooltip/icon from the main thread.

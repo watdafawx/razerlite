@@ -243,21 +243,21 @@ impl App {
         p.rect_filled(stage, 0, Color32::from_rgb(0x1b, 0x1c, 0x1e));
         let lit = self.kb_sub == Sub::Lighting;
         // Preview the hovered effect/color (set by the Lighting panel last frame).
-        let mut kb = kb;
+        let mut shown = kb.clone();
         let preview = if lit { self.light_preview.take() } else { None };
         if let Some((e, c)) = preview {
-            kb.effect = e;
+            shown.effect = e;
             if e.uses_color() {
-                kb.color = c;
+                shown.color = c;
             }
             if e == Effect::Breathing || e == Effect::BreathingRandom {
                 let t = ui.input(|i| i.time) as f32;
                 let k = 0.15 + 0.85 * (0.5 - 0.5 * (t * 2.4).cos());
-                kb.brightness = (kb.brightness as f32 * k) as u8;
+                shown.brightness = (shown.brightness as f32 * k) as u8;
             }
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
-        let glow_col = match kb.effect {
+        let glow_col = match shown.effect {
             Effect::Off => None,
             Effect::Spectrum | Effect::WaveLeft | Effect::WaveRight | Effect::StarlightRandom | Effect::BreathingRandom => {
                 let t = ui.input(|i| i.time) as f32;
@@ -266,9 +266,9 @@ impl App {
                 }
                 Some(egui::ecolor::Hsva::new((t * 0.1).fract(), 0.8, 1.0, 1.0).into())
             }
-            _ => Some(Color32::from_rgb(kb.color[0], kb.color[1], kb.color[2])),
+            _ => Some(Color32::from_rgb(shown.color[0], shown.color[1], shown.color[2])),
         };
-        self.draw_keyboard(ui, stage.shrink2(vec2(40.0, 30.0)), &kb, glow_col);
+        self.draw_keyboard(ui, stage.shrink2(vec2(40.0, 30.0)), &shown, glow_col);
 
         ui.add_space(8.0);
         centered_row(ui, |ui| {
