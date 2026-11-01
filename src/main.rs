@@ -4,6 +4,7 @@ mod config;
 mod devmcp;
 mod device;
 mod keymap;
+mod lighting;
 mod mcp;
 mod proto;
 mod state;
@@ -79,6 +80,9 @@ fn main() {
     }
     *tray::CHILD_ARGS.lock().unwrap() = child_args;
     let shared = state::spawn(demo, true);
+    if !demo {
+        lighting::spawn();
+    }
     let first = if has("--tray") {
         None
     } else if has("--popover") {

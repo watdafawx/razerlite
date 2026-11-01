@@ -144,6 +144,8 @@ struct Io {
     assigns: HashMap<(u8, u8), KeyAssign>,
     shared: Arc<Shared>,
     low_alerted: bool,
+    levels_alerted: Vec<u8>,
+    full_alerted: bool,
     light: bool,
 }
 
@@ -155,7 +157,7 @@ fn io_loop(shared: Arc<Shared>, rx: Receiver<Job>, light: bool) {
             return;
         }
     };
-    let mut io = Io { api, kb: None, mouse: None, profile: 1, assigns: HashMap::new(), shared, low_alerted: false, light };
+    let mut io = Io { api, kb: None, mouse: None, profile: 1, assigns: HashMap::new(), shared, low_alerted: false, levels_alerted: Vec::new(), full_alerted: false, light };
     loop {
         let job = match rx.recv_timeout(BATTERY_POLL) {
             Ok(j) => j,
@@ -279,15 +281,26 @@ impl Io {
             x.battery = b;
             x.charging = c
         });
+        let cfg = crate::config::Config::load();
         let warn = self.shared.get().mouse.map(|m| m.low_batt).unwrap_or(15).max(5);
         if b <= warn && !c && !self.low_alerted {
             self.low_alerted = true;
-            if self.light && crate::config::Config::load().low_battery_toast {
+            if self.light && cfg.low_battery_toast {
                 toast("Viper V3 Pro battery low", &format!("{b}% left. Plug it in soon."));
             }
         } else if b > warn + 5 || c {
             self.low_alerted = false;
         }
+        let (fire, keep) = level_alerts(b, c, &cfg.battery_levels, &self.levels_alerted);
+        self.levels_alerted = keep;
+        if let (Some(l), true) = (fire, self.light) {
+            toast("Viper V3 Pro battery", &format!("Down to {b}% (your {l}% alert)."));
+        }
+        let full = c && b >= 100;
+        if full && !self.full_alerted && self.light && cfg.full_charge_toast {
+            toast("Viper V3 Pro charged", "Battery is full. You can unplug it.");
+        }
+        self.full_alerted = full || (c && self.full_alerted);
         Ok(())
     }
 
@@ -531,6 +544,39 @@ pub fn synapse_running() -> bool {
         }
         CloseHandle(snap);
         found
+    }
+}
+
+/// Opt-in level alerts. Returns the level to announce (lowest newly crossed, one toast per poll)
+/// and the levels that stay alerted. A level re-arms once charging or 5% above it.
+fn level_alerts(b: u8, charging: bool, levels: &[u8], alerted: &[u8]) -> (Option<u8>, Vec<u8>) {
+    if charging {
+        return (None, Vec::new());
+    }
+    let mut keep: Vec<u8> = alerted.iter().copied().filter(|&l| levels.contains(&l) && b <= l.saturating_add(5)).collect();
+    let fresh: Vec<u8> = levels.iter().copied().filter(|&l| b <= l && !keep.contains(&l)).collect();
+    keep.extend(&fresh);
+    (fresh.into_iter().min(), keep)
+}
+
+#[cfg(test)]
+mod level_tests {
+    use super::level_alerts;
+    #[test]
+    fn levels_fire_once_and_rearm() {
+        let lv = [50, 20];
+        let (f, a) = level_alerts(60, false, &lv, &[]);
+        assert_eq!((f, a.len()), (None, 0));
+        let (f, a) = level_alerts(49, false, &lv, &a);
+        assert_eq!(f, Some(50));
+        let (f, a) = level_alerts(45, false, &lv, &a);
+        assert_eq!(f, None);
+        let (f, a) = level_alerts(10, false, &lv, &a);
+        assert_eq!(f, Some(20));
+        let (f, a) = level_alerts(15, true, &lv, &a);
+        assert_eq!((f, a.len()), (None, 0));
+        // Jumping past two levels at once announces only the lower one.
+        assert_eq!(level_alerts(15, false, &lv, &[]).0, Some(20));
     }
 }
 

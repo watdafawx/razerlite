@@ -19,6 +19,7 @@ Rust + egui, one 4.9 MB exe. Runs in the tray like Synapse: **12 MB RAM, 0% CPU*
   driver's memory (~90 MB), so the tray process stays tiny. The close button hides to tray (setting).
 - **Start with Windows**: HKCU Run key → `razerlite.exe --tray`. Toggle in Settings or the tray menu.
 - **Low-battery notification**: Windows toast at the mouse's warning level (battery is read every 5 minutes).
+  Opt in to extra alerts at 75/50/30/20/10/5% and a fully-charged alert in Settings.
 - Single instance: launching again opens the window of the running copy.
 
 ## Device images
@@ -49,6 +50,9 @@ Drag to select keys (Alt+drag removes, click toggles, Ctrl+click adds).
 - Customize: remap keys to another key (+ Ctrl/Shift/Alt/Win), a mouse button, or disable; Standard/Hypershift.
 - Debounce (press / release ms), polling rate (1000 / 500 / 125 Hz)
 - Lighting: static, spectrum, wave, breathing, reactive, starlight, off; color, brightness, speed
+- Lighting layers (software): stack effects, e.g. Ripple over Spectrum or Static. The tray app draws them and
+  streams frames to the keyboard (~20 fps, nothing saved to onboard memory). Needs the tray app running and Synapse closed.
+  Hover an effect or color to preview it on the drawn keyboard.
 
 **Mouse (Viper V3 Pro, PID 0x00C1 dongle / 0x00C0 wired)**: Performance / Power tabs.
 - DPI stages (1–5), active stage, polling rate 125–8000 Hz

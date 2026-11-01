@@ -24,16 +24,23 @@ pub struct Macro {
 pub struct Config {
     pub close_to_tray: bool,
     pub low_battery_toast: bool,
+    /// Extra opt-in battery levels (%) that each get one notification on the way down.
+    pub battery_levels: Vec<u8>,
+    /// Notify when the mouse finishes charging.
+    pub full_charge_toast: bool,
+    /// Software lighting layers (bottom first), streamed by the tray app.
+    pub layers: Vec<crate::lighting::Layer>,
+    pub layers_on: bool,
     pub macros: Vec<Macro>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { close_to_tray: true, low_battery_toast: true, macros: Vec::new() }
+        Self { close_to_tray: true, low_battery_toast: true, battery_levels: Vec::new(), full_charge_toast: false, layers: Vec::new(), layers_on: false, macros: Vec::new() }
     }
 }
 
-fn path() -> PathBuf {
+pub fn path() -> PathBuf {
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     base.join("RazerLite").join("config.json")
 }

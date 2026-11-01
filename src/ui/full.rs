@@ -242,6 +242,21 @@ impl App {
         let p = ui.painter().clone();
         p.rect_filled(stage, 0, Color32::from_rgb(0x1b, 0x1c, 0x1e));
         let lit = self.kb_sub == Sub::Lighting;
+        // Preview the hovered effect/color (set by the Lighting panel last frame).
+        let mut kb = kb;
+        let preview = if lit { self.light_preview.take() } else { None };
+        if let Some((e, c)) = preview {
+            kb.effect = e;
+            if e.uses_color() {
+                kb.color = c;
+            }
+            if e == Effect::Breathing || e == Effect::BreathingRandom {
+                let t = ui.input(|i| i.time) as f32;
+                let k = 0.15 + 0.85 * (0.5 - 0.5 * (t * 2.4).cos());
+                kb.brightness = (kb.brightness as f32 * k) as u8;
+            }
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        }
         let glow_col = match kb.effect {
             Effect::Off => None,
             Effect::Spectrum | Effect::WaveLeft | Effect::WaveRight | Effect::StarlightRandom | Effect::BreathingRandom => {
@@ -326,6 +341,18 @@ impl App {
             (body, rects, u, false)
         };
         self.kb_scale = u;
+
+        // Software layers: tint every key with what the tray app is sending.
+        if self.kb_sub == Sub::Lighting && self.cfg.layers_on && self.cfg.layers.iter().any(|l| l.on) {
+            let t = ui.input(|i| i.time) as f32;
+            for (id, _, kr) in &rects {
+                if let Some(&(x, y)) = self.layer_pos.get(id) {
+                    let c = self.layer_r.color_at(&self.cfg.layers, x, y, t).map(|v| (v * 255.0) as u8);
+                    p.rect_filled(kr.shrink(u * 0.06), 4, Color32::from_rgba_unmultiplied(c[0], c[1], c[2], 190));
+                }
+            }
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
+        }
 
         // interaction
         let resp = ui.interact(body, ui.scope_id().with("kbd"), Sense::click_and_drag());
@@ -813,7 +840,15 @@ impl App {
                     hint(ui, "Runs on the keyboard itself.");
                     ui.add_space(4.0);
                     for e in Effect::ALL {
-                        if list_row(ui, e.name(), "", kb.effect == e).clicked() {
+                        let row = list_row(ui, e.name(), "", kb.effect == e);
+                        if row.hovered() && kb.effect != e {
+                            self.light_preview = Some((e, self.light_color));
+                        }
+                        if row.clicked() {
+                            if self.cfg.layers_on {
+                                self.cfg.layers_on = false;
+                                self.cfg.save();
+                            }
                             self.send(Job::KbEffect(e, self.light_color, self.light_speed));
                         }
                     }
@@ -828,6 +863,9 @@ impl App {
                             ui.painter().rect_filled(r, 6, Color32::from_rgb(c[0], c[1], c[2]));
                             if self.light_color == c {
                                 ui.painter().rect_stroke(r.expand(1.5), 7, Stroke::new(2.0, FG), StrokeKind::Outside);
+                            }
+                            if resp.hovered() && kb.effect.uses_color() {
+                                self.light_preview = Some((kb.effect, c));
                             }
                             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                 self.light_color = c;
@@ -857,6 +895,88 @@ impl App {
                 });
 }
 });
+        ui.add_space(12.0);
+        self.kb_layers(ui, kb);
+    }
+
+    fn kb_layers(&mut self, ui: &mut Ui, kb: &crate::state::KbState) {
+        use crate::lighting::{Kind, Layer};
+        panel(ui, "Layers", |ui| {
+            hint(ui, "Stack effects, e.g. Ripple on top of Spectrum. Drawn by RazerLite's tray app and sent to the keyboard live, so the tray app must be running and Synapse closed. Picking an effect above turns layers off.");
+            ui.add_space(6.0);
+            let mut changed = false;
+            let was_on = self.cfg.layers_on;
+            if setting(ui, "Use layers", "Replaces the keyboard's own effect while on.", &mut self.cfg.layers_on) {
+                changed = true;
+                if self.cfg.layers_on && self.cfg.layers.is_empty() {
+                    self.cfg.layers = vec![Layer::new(Kind::Spectrum, self.light_color), Layer::new(Kind::Ripple, [255, 255, 255])];
+                }
+                if was_on && !self.cfg.layers_on {
+                    // Give the keyboard its own effect back.
+                    self.send(Job::KbEffect(kb.effect, self.light_color, self.light_speed));
+                }
+            }
+            ui.add_space(6.0);
+            let n = self.cfg.layers.len();
+            let mut action: Option<(usize, i32)> = None; // (index, -1 up / +1 down / 0 delete)
+            // Top layer first, like an image editor.
+            for i in (0..n).rev() {
+                ui.horizontal(|ui| {
+                    let l = &mut self.cfg.layers[i];
+                    changed |= ui.checkbox(&mut l.on, "").changed();
+                    egui::ComboBox::from_id_salt(("layer_kind", i)).width(110.0).selected_text(l.kind.name()).show_ui(ui, |ui| {
+                        for k in Kind::ALL {
+                            changed |= ui.selectable_value(&mut l.kind, k, k.name()).changed();
+                        }
+                    });
+                    if l.kind.uses_color() {
+                        changed |= ui.color_edit_button_srgb(&mut l.color).changed();
+                    }
+                    if l.kind != Kind::Static {
+                        if let Some(s) = seg(ui, &["Fast", "Medium", "Slow"], Some(l.speed.clamp(1, 3) as usize - 1), false) {
+                            l.speed = s as u8 + 1;
+                            changed = true;
+                        }
+                    }
+                    if l.kind.is_overlay() {
+                        ui.label(RichText::new("on top").size(11.0).color(MUT));
+                    }
+                    if i + 1 < n && ui.small_button("Up").clicked() {
+                        action = Some((i, 1));
+                    }
+                    if i > 0 && ui.small_button("Down").clicked() {
+                        action = Some((i, -1));
+                    }
+                    if ui.small_button("Remove").clicked() {
+                        action = Some((i, 0));
+                    }
+                });
+            }
+            match action {
+                Some((i, 0)) => {
+                    self.cfg.layers.remove(i);
+                    changed = true;
+                }
+                Some((i, d)) => {
+                    self.cfg.layers.swap(i, (i as i32 + d) as usize);
+                    changed = true;
+                }
+                None => {}
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Add layer:").color(TXT));
+                for k in Kind::ALL {
+                    if ui.small_button(k.name()).clicked() {
+                        self.cfg.layers.push(Layer::new(k, self.light_color));
+                        changed = true;
+                    }
+                }
+            });
+            if changed {
+                self.cfg.save();
+            }
+        });
     }
 
     // ------------------------------------------------------------ mouse
@@ -1194,6 +1314,23 @@ impl App {
                     self.cfg.save();
                 }
                 if setting(ui, "Low-battery notification", "Windows notification at the mouse's warning level.", &mut self.cfg.low_battery_toast) {
+                    self.cfg.save();
+                }
+                ui.add_space(4.0);
+                ui.label("Also notify at (opt in):");
+                ui.horizontal_wrapped(|ui| {
+                    for l in [75u8, 50, 30, 20, 10, 5] {
+                        let mut on = self.cfg.battery_levels.contains(&l);
+                        if ui.checkbox(&mut on, format!("{l}%")).changed() {
+                            self.cfg.battery_levels.retain(|&x| x != l);
+                            if on {
+                                self.cfg.battery_levels.push(l);
+                            }
+                            self.cfg.save();
+                        }
+                    }
+                });
+                if setting(ui, "Fully charged notification", "Windows notification when the mouse reaches 100% on the charger.", &mut self.cfg.full_charge_toast) {
                     self.cfg.save();
                 }
                 ui.add_space(4.0);

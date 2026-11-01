@@ -8,6 +8,7 @@ mod popover;
 pub mod theme;
 mod widgets;
 
+use crate::device::Effect;
 use crate::config::Config;
 use crate::devmcp::{self, DevCmd};
 use crate::state::{Job, Shared, Snapshot};
@@ -148,6 +149,10 @@ pub struct App {
     pub remap_mouse: u8,
     pub light_color: [u8; 3],
     pub light_speed: u8,
+    /// Hovered effect/color in the Lighting tab, shown on the keyboard art before clicking.
+    pub light_preview: Option<(Effect, [u8; 3])>,
+    pub layer_r: crate::lighting::Renderer,
+    pub layer_pos: std::collections::HashMap<u8, (f32, f32)>,
     pub bright: u8,
     pub stage_edit: usize,
     pub stages_dirty: Option<crate::device::DpiStages>,
@@ -205,6 +210,9 @@ impl App {
             remap_mouse: 1,
             light_color,
             light_speed: 2,
+            light_preview: None,
+            layer_r: crate::lighting::Renderer::new(),
+            layer_pos: crate::lighting::key_positions().iter().map(|k| (k.id, (k.x, k.y))).collect(),
             bright,
             stage_edit: 0,
             stages_dirty: None,
