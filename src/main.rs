@@ -3,6 +3,7 @@
 mod config;
 mod device;
 mod devmcp;
+mod devwatch;
 mod keymap;
 mod lighting;
 mod mcp;

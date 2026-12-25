@@ -8,7 +8,7 @@ use hidapi::{HidApi, HidDevice};
 pub const RAZER_VID: u16 = 0x1532;
 pub const KB_PID: u16 = 0x0266; // Huntsman V2 Analog
 pub const KB_IFACE: i32 = 3;
-pub const MOUSE_PIDS: [u16; 2] = [0x00c1, 0x00c0]; // Viper V3 Pro: dongle, wired
+pub const MOUSE_PIDS: [u16; 2] = [0x00c0, 0x00c1]; // Viper V3 Pro: wired (the live one when present), dongle
 pub const MOUSE_IFACE: i32 = 0;
 
 pub fn open(api: &HidApi, pid: u16, iface: i32) -> Result<HidDevice> {
