@@ -21,6 +21,34 @@ Rust + egui, one 4.9 MB exe. Runs in the tray like Synapse: **12 MB RAM, 0% CPU*
 - **Low-battery notification**: Windows toast at the mouse's warning level (battery is read every 5 minutes).
   Opt in to extra alerts at 75/50/30/20/10/5% and a fully-charged alert in Settings.
 - Single instance: launching again opens the window of the running copy.
+- **Auto-update** from GitHub releases (setting). See [Updates and releases](#updates-and-releases).
+
+## Settings file
+
+`%APPDATA%\RazerLite\config.json` holds settings, macros and lighting layers. It's saved atomically
+(temp file, then rename). If it can't be parsed (bad hand edit, damaged disk), RazerLite keeps a copy
+as `config.broken-1.json` (`-2`, …; older copies are never overwritten), loads every setting, macro and
+layer that still parses, and tells you once.
+
+## Updates and releases
+
+The updater installs a release only if `razerlite.exe` matches `SHA256SUMS.txt` **and**
+`razerlite.exe.sig` is a valid ECDSA P-256 signature, for that tag, by the key whose public half
+(`assets\update-key.pub`) is built into the exe. Unsigned or badly signed releases are not installed.
+Installs of 0.1.3 and older only check the SHA-256; they update to the first signed release like any
+other, and check signatures from then on.
+
+Releasing (maintainer): bump the version in `Cargo.toml`, push a matching `v*` tag, and
+`.github\workflows\release.yml` builds, signs and publishes. It needs the repository secret
+`RAZERLITE_SIGNING_KEY` and fails without it. Set it once, from PowerShell:
+
+```powershell
+Get-Content -Raw "$env:USERPROFILE\.razerlite-signing\update-signing-key.pem" | gh secret set RAZERLITE_SIGNING_KEY --repo watdafawx/razerlite
+```
+
+Back that private key up and keep it out of git. If it's lost, a new one (`tools\gen-signing-key.ps1`)
+is rejected by existing installs, which then need a manual download. Anyone who can push workflows or
+tags to the repo can use the secret.
 
 ## Device images
 
@@ -99,6 +127,7 @@ cargo build --release
   `screenshot` (PNG, also saved to `%TEMP%\razerlite-shot.png`), `click`, `hover`, `drag`, `key`, `type`,
   `scroll`, plus all device tools below. The tray process answers `open` and forwards window tools to the
   window process on port+1. With the dev server on, the popover doesn't close on focus loss.
+  Requests from browser pages are refused unless the `Origin` host is exactly `localhost` or `127.0.0.1`.
 - `RAZERLITE_LOG=1` logs tray events and panics to `%TEMP%\razerlite.log`.
 - Fast builds: `cargo build --profile fast` (~10 s incremental) → `target\fast\razerlite.exe`.
 

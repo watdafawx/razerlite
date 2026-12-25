@@ -97,7 +97,7 @@ pub fn start(port: u16, role: Role) {
         .spawn(move || {
             for mut req in server.incoming_requests() {
                 // Browsers must not drive this.
-                if req.headers().iter().any(|h| h.field.equiv("Origin") && !h.value.as_str().contains("127.0.0.1") && !h.value.as_str().contains("localhost")) {
+                if req.headers().iter().any(|h| h.field.equiv("Origin") && !local_origin(h.value.as_str())) {
                     let _ = req.respond(tiny_http::Response::empty(403));
                     continue;
                 }
@@ -113,6 +113,13 @@ pub fn start(port: u16, role: Role) {
             }
         })
         .ok();
+}
+
+/// Only pages served from this machine may send an Origin (other clients send none).
+fn local_origin(origin: &str) -> bool {
+    let Some(rest) = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://")) else { return false };
+    let (host, port) = rest.split_once(':').unwrap_or((rest, ""));
+    (host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1") && port.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn handle(body: &str, role: Role, port: u16) -> Option<Value> {
@@ -286,4 +293,31 @@ fn call(name: &str, a: &Value) -> Value {
 fn cap(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_origin;
+
+    #[test]
+    fn origin_host_must_match_exactly() {
+        for ok in ["http://localhost", "http://localhost:3000", "https://LocalHost:8443", "http://127.0.0.1:47851"] {
+            assert!(local_origin(ok), "{ok}");
+        }
+        for bad in [
+            "http://localhost.evil.com",
+            "http://127.0.0.1.evil.com:80",
+            "http://evil-localhost",
+            "http://evil.com/localhost",
+            "http://localhost@evil.com",
+            "http://localhost:80@evil.com",
+            "http://evil.com?127.0.0.1",
+            "file://localhost",
+            "localhost",
+            "null",
+            "",
+        ] {
+            assert!(!local_origin(bad), "{bad}");
+        }
+    }
 }
