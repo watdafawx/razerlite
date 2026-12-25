@@ -1,6 +1,6 @@
 //! Mouse tab: performance and power panels.
 
-use super::{centered, empty, two_panels};
+use super::{empty, two_panels};
 use crate::state::Job;
 use crate::ui::theme::*;
 use crate::ui::widgets::*;
@@ -17,6 +17,12 @@ impl App {
         let p = ui.painter().clone();
         p.rect_filled(stage, 0, Color32::from_rgb(0x1b, 0x1c, 0x1e));
         let mr = self.paint_mouse(&p, Rect::from_center_size(stage.center() - vec2(0.0, 8.0), vec2(170.0, 250.0)), m.battery, battery_color(m.battery, m.low_batt, m.charging));
+        if self.mouse_sub == Sub::Customize {
+            self.mouse_callouts(ui, stage, mr, &m);
+            ui.add_space(16.0);
+            self.mouse_customize(ui, &m);
+            return;
+        }
         let labels_l = [("Left click", 0.22), ("Side forward", 0.47), ("Side back", 0.6)];
         let labels_r = [("Right click", 0.22), ("Wheel", 0.17), ("DPI (bottom)", 0.85)];
         for (t, f) in labels_l {
@@ -34,13 +40,6 @@ impl App {
 
         match self.mouse_sub {
             Sub::Power => self.mouse_power(ui, &m),
-            Sub::Customize => {
-                centered(ui, 1000.0, |ui| {
-                    panel(ui, "Buttons", |ui| {
-                        hint(ui, "Button remapping is next: the mouse uses a different command than the keyboard, still to be decoded from Synapse.");
-                    });
-                });
-            }
             _ => self.mouse_perf(ui, &m),
         }
     }
@@ -146,6 +145,8 @@ impl App {
         if changed {
             self.stages_dirty = Some(st);
         }
+        ui.add_space(14.0);
+        self.game_profiles(ui, m);
     }
 
     fn mouse_power(&mut self, ui: &mut Ui, m: &crate::state::MouseState) {

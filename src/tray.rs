@@ -212,6 +212,7 @@ pub fn run(shared: Arc<Shared>, open_first: Option<Mode>) {
                 // `next` stays queued until the old window process has finished its writes and exited.
                 Some(c) => c.request_close(),
                 None => {
+                    crate::background::window_opening();
                     child = Child::spawn(mode);
                     next = None;
                 }

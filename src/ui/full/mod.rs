@@ -1,12 +1,16 @@
 //! Full window (design "app v2"): device tabs in the title bar, centered sub-tabs,
 //! the device drawn in the middle, Synapse-style panels underneath.
 
+mod games;
 mod keyboard;
 mod macros;
 mod mouse;
+mod mouse_customize;
 mod settings;
 
+pub use games::GamesUi;
 pub use keyboard::{KeyDrag, RemapKind};
+pub use mouse_customize::MouseRemap;
 
 use super::theme::*;
 use super::widgets::*;
@@ -31,6 +35,9 @@ impl App {
             let sub = Rect::from_min_size(body.min, vec2(r.width(), SUB_H));
             self.sub_bar(ui, sub);
             body.min.y += SUB_H;
+        }
+        if self.tab != Tab::Macros {
+            self.stop_recording();
         }
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut child, |ui| {

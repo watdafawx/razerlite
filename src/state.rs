@@ -3,7 +3,9 @@
 //! alerts work while no UI is open. Windows read `Snapshot` and send `Job`s.
 
 use crate::device::{self as d, DpiStages, Effect, KeyAssign, KeyFn};
+use crate::games::{GameProfile, Switcher};
 use crate::keymap;
+use crate::mouse_buttons::{self as mb, BtnFn};
 use anyhow::{Result, anyhow};
 use hidapi::{HidApi, HidDevice};
 use std::collections::HashMap;
@@ -55,6 +57,14 @@ pub enum Job {
         kb: bool,
         mouse: bool,
     },
+    MouseButton {
+        button: u8,
+        layer: u8,
+        f: BtnFn,
+    },
+    MouseButtonsReset,
+    /// Settings for the game in the foreground, None = back to the desktop ones
+    MouseGame(Option<GameProfile>),
 }
 
 #[derive(Clone, Default)]
@@ -83,6 +93,8 @@ pub struct MouseState {
     pub charging: bool,
     pub sleep: u16,
     pub low_batt: u8,
+    /// (button, layer) -> function. None = not read (tray process, or the read failed).
+    pub buttons: Option<mb::Table>,
 }
 
 #[derive(Clone, Default)]
@@ -202,6 +214,7 @@ struct Io {
     levels_alerted: Vec<u8>,
     full_alerted: bool,
     role: Role,
+    game: Switcher,
 }
 
 fn io_loop(shared: Arc<Shared>, rx: Receiver<Job>, role: Role) {
@@ -212,8 +225,21 @@ fn io_loop(shared: Arc<Shared>, rx: Receiver<Job>, role: Role) {
             return;
         }
     };
-    let mut io =
-        Io { api, kb: None, mouse: None, kb_ok: false, mouse_ok: false, profile: 1, assigns: HashMap::new(), shared, low_alerted: false, levels_alerted: Vec::new(), full_alerted: false, role };
+    let mut io = Io {
+        api,
+        kb: None,
+        mouse: None,
+        kb_ok: false,
+        mouse_ok: false,
+        profile: 1,
+        assigns: HashMap::new(),
+        shared,
+        low_alerted: false,
+        levels_alerted: Vec::new(),
+        full_alerted: false,
+        role,
+        game: Switcher::new(false),
+    };
     let mut next_battery = Instant::now() + BATTERY_POLL;
     let (mut retry, mut attempt) = (None::<Instant>, 0);
     loop {
@@ -355,6 +381,29 @@ impl Io {
                 Ok(())
             }
             Job::Reconnect { kb, mouse } => self.reconnect(kb, mouse),
+            Job::MouseButton { button, layer, f } => {
+                let r = mb::set(self.mouse()?, button, layer, f);
+                self.reread_buttons();
+                r?;
+                self.status("Button saved");
+                Ok(())
+            }
+            Job::MouseButtonsReset => {
+                let r = mb::reset(self.mouse()?);
+                self.reread_buttons();
+                r?;
+                self.status("Default buttons restored");
+                Ok(())
+            }
+            Job::MouseGame(g) => {
+                let r = match &self.mouse {
+                    Some(m) => self.game.apply(m, g.as_ref()),
+                    None => Err(anyhow!("mouse not connected")),
+                };
+                crate::background::game_done(r.is_ok());
+                r?;
+                self.refresh_mouse()
+            }
         }
     }
 
@@ -438,6 +487,11 @@ impl Io {
         Ok(())
     }
 
+    fn reread_buttons(&self) {
+        let t = self.mouse.as_ref().and_then(|m| mb::read_all(m).ok());
+        self.mouse_mut(|m| m.buttons = t);
+    }
+
     fn refresh_mouse(&mut self) -> Result<()> {
         let st = match &self.mouse {
             Some(m) => {
@@ -451,6 +505,7 @@ impl Io {
                     charging,
                     sleep: d::mouse_get_sleep(m).unwrap_or(0),
                     low_batt: d::mouse_get_low_batt(m).unwrap_or(0),
+                    buttons: if self.role != Role::Full { None } else { mb::read_all(m).ok() },
                 })
             }
             None => None,
@@ -596,7 +651,9 @@ fn demo_loop(shared: Arc<Shared>, rx: Receiver<Job>) {
         charging: false,
         sleep: 120,
         low_batt: 30,
+        buttons: Some(mb::default_table()),
     };
+    let mut game = Switcher::new(true);
     loop {
         let job = match rx.recv_timeout(BATTERY_POLL) {
             Ok(j) => j,
@@ -605,6 +662,7 @@ fn demo_loop(shared: Arc<Shared>, rx: Receiver<Job>) {
         };
         std::thread::sleep(Duration::from_millis(120));
         let mut status = "Saved (demo)".to_string();
+        let mut error = None;
         match job {
             Job::Refresh => status = "Ready (demo devices)".into(),
             Job::Battery => {}
@@ -638,6 +696,15 @@ fn demo_loop(shared: Arc<Shared>, rx: Receiver<Job>) {
                 continue;
             }
             Job::Reconnect { .. } => {}
+            Job::MouseButton { button, layer, f } => {
+                error = mouse.buttons.as_mut().and_then(|t| mb::set(t, button, layer, f).err());
+            }
+            Job::MouseButtonsReset => mouse.buttons = Some(mb::default_table()),
+            Job::MouseGame(g) => {
+                error = game.apply(&mut mouse, g.as_ref()).err();
+                crate::background::game_done(error.is_none());
+                crate::tray::dlog(format!("demo mouse: {} DPI, polling code {:#04x}, {:?}", mouse.dpi.0, mouse.polling, error));
+            }
         }
         let (k, m) = (kb.clone(), mouse.clone());
         shared.update(|s| {
@@ -646,7 +713,34 @@ fn demo_loop(shared: Arc<Shared>, rx: Receiver<Job>) {
             s.busy = false;
             s.progress = 1.0;
             s.status = status;
+            if let Some(e) = error {
+                s.error = Some(format!("{e:#}"));
+            }
         });
+    }
+}
+
+impl crate::games::LiveMouse for &mut MouseState {
+    fn stages(&self) -> Result<DpiStages> {
+        Ok(self.stages.clone())
+    }
+    fn dpi(&self) -> Result<(u16, u16)> {
+        Ok(self.dpi)
+    }
+    fn set_dpi(&mut self, v: (u16, u16)) -> Result<()> {
+        self.dpi = v;
+        Ok(())
+    }
+    fn set_stages(&mut self, s: &DpiStages) -> Result<()> {
+        self.stages = s.clone();
+        Ok(())
+    }
+    fn polling(&self) -> Result<u16> {
+        d::MOUSE_RATES.iter().find(|r| r.1 == self.polling).map(|r| r.0).ok_or_else(|| anyhow!("unknown polling rate"))
+    }
+    fn set_polling(&mut self, hz: u16) -> Result<()> {
+        self.polling = d::MOUSE_RATES.iter().find(|r| r.0 == hz).ok_or_else(|| anyhow!("unsupported polling rate"))?.1;
+        Ok(())
     }
 }
 

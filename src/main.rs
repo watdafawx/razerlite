@@ -1,12 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod background;
 mod config;
 mod device;
 mod devmcp;
 mod devwatch;
+mod games;
 mod keymap;
 mod lighting;
+mod macros;
 mod mcp;
+mod mouse_buttons;
 mod proto;
 mod state;
 mod tray;
@@ -42,6 +46,7 @@ fn main() {
         return;
     }
     let demo = has("--demo");
+    config::DEMO.store(demo, std::sync::atomic::Ordering::Relaxed);
 
     // Window process, started by the tray process.
     if let Some(w) = val("--window") {
@@ -104,6 +109,7 @@ fn main() {
     if !demo {
         lighting::spawn();
     }
+    background::spawn(shared.clone(), demo);
     let first = if has("--tray") {
         None
     } else if has("--popover") {
@@ -112,4 +118,5 @@ fn main() {
         Some(ui::Mode::Full)
     };
     tray::run(shared, first);
+    macros::stop_and_wait();
 }

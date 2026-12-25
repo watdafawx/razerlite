@@ -155,8 +155,9 @@ pub struct App {
     pub sleep_min: u16,
     pub low_batt: u8,
     pub macro_sel: usize,
-    pub recording: Option<std::time::Instant>,
-    pub rec_last: Option<std::time::Instant>,
+    pub recorder: Option<crate::macros::Recorder>,
+    pub mouse_remap: full::MouseRemap,
+    pub games_ui: full::GamesUi,
     pub autostart: bool,
     pub show_synapse_help: bool,
     pub kb_scale: f32,
@@ -215,12 +216,23 @@ impl App {
             sleep_min,
             low_batt,
             macro_sel: 0,
-            recording: None,
-            rec_last: None,
+            recorder: None,
+            mouse_remap: Default::default(),
+            games_ui: Default::default(),
             autostart: crate::config::autostart_enabled(),
             show_synapse_help: false,
             kb_scale: 1.0,
             images: std::rc::Rc::new(images::DeviceImages { kb: None, kb_base: None, kb_glow: None, mouse: None, mouse_mask: None }),
+        }
+    }
+
+    /// Set the sliders from a device when it first appears: the window opens before anything is read.
+    fn load_controls(&mut self, new: &Snapshot) {
+        if let (None, Some(k)) = (&self.snap.kb, &new.kb) {
+            (self.light_color, self.bright, self.debounce) = (k.color, k.brightness, k.debounce);
+        }
+        if let (None, Some(m)) = (&self.snap.mouse, &new.mouse) {
+            (self.sleep_min, self.low_batt) = ((m.sleep / 60).max(1), m.low_batt);
         }
     }
 
@@ -366,7 +378,9 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.frame += 1;
-        self.snap = self.shared.get();
+        let snap = self.shared.get();
+        self.load_controls(&snap);
+        self.snap = snap;
         tray::sync(&self.snap);
         self.handle_tray(ctx);
         self.handle_dev(ctx);

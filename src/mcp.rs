@@ -6,6 +6,7 @@
 //!   claude mcp add razerlite -- C:\path\to\razerlite.exe --mcp
 
 use crate::device::{self as d, DpiStages, Effect};
+use crate::mouse_buttons::{self as mb, BtnFn};
 use crate::proto::{cmd, transact};
 use anyhow::{Context, Result, anyhow, bail};
 use hidapi::{HidApi, HidDevice};
@@ -119,10 +120,24 @@ pub fn tools() -> Vec<Value> {
         tool("mouse_set_polling", "Mouse polling rate.", json!({"hz":{"type":"integer","enum":[8000,4000,2000,1000,500,250,125]}}), &["hz"]),
         tool("mouse_set_sleep", "Mouse sleep timeout in seconds (min 60).", json!({"seconds":{"type":"integer"}}), &["seconds"]),
         tool("mouse_set_low_battery", "Mouse low-battery warning level in percent.", json!({"percent":{"type":"integer"}}), &["percent"]),
+        tool("mouse_buttons", "Read what every mouse button does, Standard and Hypershift layer.", json!({}), &[]),
+        tool(
+            "mouse_set_button",
+            "Assign a mouse button (saved on the mouse, read back and undone if it didn't stick). Refused if it would leave the mouse \
+             without a left click. Macros are assigned in the app, because the tray app plays them.",
+            json!({"button":{"type":"string","enum":mb::BUTTONS.iter().map(|b| b.key).collect::<Vec<_>>()},
+                   "layer":{"type":"string","enum":["standard","hypershift"],"description":"default standard"},
+                   "function":{"type":"string","enum":["default","mouse","double_click","key","media","dpi_cycle","dpi_up","dpi_down","dpi_stage","dpi_hold","sleep","hypershift","disabled"]},
+                   "code":{"type":"integer","description":"mouse: 1 left 2 right 3 middle 4 back 5 forward 9/10 scroll up/down. key: HID usage (A=4). media: consumer usage (205 play/pause, 233 volume up). dpi_stage: 1-5. dpi_hold: DPI."},
+                   "mods":{"type":"integer","description":"key: 1 ctrl + 2 shift + 4 alt + 8 win"},
+                   "turbo_per_second":{"type":"integer","minimum":1,"maximum":50,"description":"mouse / key: repeat while held"}}),
+            &["button", "function"],
+        ),
+        tool("mouse_reset_buttons", "Restore the default function of every mouse button on both layers.", json!({}), &[]),
         tool(
             "raw",
             "Send a raw 90-byte Razer report and return the reply. Read commands (id >= 0x80) always allowed. \
-             Writes need allow_write=true. Class 0xFE (analog calibration) and class 0x00 ids 0x0a-0x0c (bootloader/reset) are blocked.",
+             Writes need allow_write=true. Class 0xFE (analog calibration), class 0x00 ids 0x0a-0x0c (bootloader/reset) and mouse button writes (use mouse_set_button) are blocked.",
             json!({"device":device,"class":{"type":"integer"},"id":{"type":"integer"},"size":{"type":"integer","description":"data size byte (default 80)"},
                    "args":{"type":"array","items":{"type":"integer"}},"allow_write":{"type":"boolean"}}),
             &["device", "class", "id"],
@@ -143,6 +158,49 @@ fn arg_u64(a: &Value, k: &str) -> Result<u64> {
 
 fn mm_or_null(b: u8) -> Value {
     if b == d::KB_DEFAULT { Value::Null } else { json!((d::byte_to_mm(b) * 100.0).round() / 100.0) }
+}
+
+/// The function described by `mouse_set_button`'s arguments.
+fn button_fn(b: &mb::Button, a: &Value) -> Result<BtnFn> {
+    let code = |max: u64| arg_u64(a, "code").and_then(|c| if (1..=max).contains(&c) { Ok(c as u16) } else { Err(anyhow!("code must be 1..={max}")) });
+    let turbo = match a["turbo_per_second"].as_u64() {
+        Some(n @ 1..=50) => Some(1000 / n as u16),
+        Some(_) => bail!("turbo_per_second must be 1..=50"),
+        None => None,
+    };
+    let mods = a["mods"].as_u64().unwrap_or(0).min(15) as u8;
+    Ok(match a["function"].as_str().unwrap_or("") {
+        "default" => b.default,
+        "mouse" => {
+            let c = code(10)? as u8;
+            if !d::MOUSE_BUTTONS.iter().any(|m| m.1 == c) {
+                bail!("unknown mouse button {c}");
+            }
+            turbo.map_or(BtnFn::Mouse(c), |interval_ms| BtnFn::TurboMouse { button: c, interval_ms })
+        }
+        "double_click" => BtnFn::DoubleClick,
+        "key" => {
+            let hid = code(0xe7)? as u8;
+            turbo.map_or(BtnFn::Key { hid, mods }, |interval_ms| BtnFn::TurboKey { hid, mods, interval_ms })
+        }
+        "media" => BtnFn::Media(code(0x3ff)?),
+        "dpi_cycle" => BtnFn::DpiCycle,
+        "dpi_up" => BtnFn::DpiUp,
+        "dpi_down" => BtnFn::DpiDown,
+        "dpi_stage" => BtnFn::DpiStage(code(5)? as u8),
+        "dpi_hold" => BtnFn::DpiHold(code(35000)?.max(100)),
+        "sleep" => BtnFn::Power(130),
+        "hypershift" => BtnFn::Hypershift,
+        "disabled" => BtnFn::Disabled,
+        x => bail!("unknown function {x}"),
+    })
+}
+
+fn buttons_json(t: &mb::Table) -> Value {
+    let layer = |l: u8| -> serde_json::Map<String, Value> {
+        mb::BUTTONS.iter().filter_map(|b| t.get(&(b.code, l)).map(|f| (b.key.to_string(), json!({"function": format!("{f:?}"), "raw": f.encode().map(|x| format!("{x:02x}")).join(" ")})))).collect()
+    };
+    json!({"standard": layer(mb::STANDARD), "hypershift": layer(mb::HYPERSHIFT)})
 }
 
 pub fn call(api: &HidApi, name: &str, a: &Value) -> Result<Value> {
@@ -284,6 +342,21 @@ pub fn call(api: &HidApi, name: &str, a: &Value) -> Result<Value> {
             d::mouse_set_low_batt(&mouse(api)?, arg_u64(a, "percent")? as u8)?;
             json!("ok")
         }
+        "mouse_buttons" => buttons_json(&mb::read_all(&mouse(api)?)?),
+        "mouse_set_button" => {
+            let b = mb::BUTTONS.iter().find(|b| Some(b.key) == a["button"].as_str()).context("unknown button")?;
+            let layer = match a["layer"].as_str() {
+                None | Some("standard") => mb::STANDARD,
+                Some("hypershift") => mb::HYPERSHIFT,
+                _ => bail!("layer must be standard or hypershift"),
+            };
+            mb::set(&mouse(api)?, b.code, layer, button_fn(b, a)?)?;
+            json!("ok")
+        }
+        "mouse_reset_buttons" => {
+            mb::reset(&mouse(api)?)?;
+            json!("ok")
+        }
         "raw" => {
             let class = arg_u64(a, "class")? as u8;
             let id = arg_u64(a, "id")? as u8;
@@ -299,6 +372,9 @@ pub fn call(api: &HidApi, name: &str, a: &Value) -> Result<Value> {
             if !is_read && a["allow_write"].as_bool() != Some(true) {
                 bail!("write command: pass allow_write=true");
             }
+            if class == 0x02 && matches!(id, 0x0c | 0x0d) && a["device"].as_str() == Some("mouse") {
+                bail!("use mouse_set_button: it makes sure the mouse keeps a left click");
+            }
             let dev = match a["device"].as_str() {
                 Some("keyboard") => kb(api)?,
                 Some("mouse") => mouse(api)?,
@@ -311,4 +387,22 @@ pub fn call(api: &HidApi, name: &str, a: &Value) -> Result<Value> {
         }
         _ => bail!("unknown tool {name}"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn button_arguments() {
+        let back = mb::button(4).unwrap();
+        let f = |v: Value| button_fn(back, &v);
+        assert_eq!(f(json!({"function":"default"})).unwrap(), BtnFn::Mouse(4));
+        assert_eq!(f(json!({"function":"key","code":6,"mods":1})).unwrap(), BtnFn::Key { hid: 6, mods: 1 });
+        assert_eq!(f(json!({"function":"mouse","code":1,"turbo_per_second":10})).unwrap(), BtnFn::TurboMouse { button: 1, interval_ms: 100 });
+        assert_eq!(f(json!({"function":"dpi_stage","code":3})).unwrap(), BtnFn::DpiStage(3));
+        for bad in [json!({"function":"dpi_stage","code":6}), json!({"function":"mouse","code":7}), json!({"function":"key"}), json!({"function":"key","code":4,"turbo_per_second":0}), json!({})] {
+            assert!(f(bad.clone()).is_err(), "{bad}");
+        }
+    }
 }
