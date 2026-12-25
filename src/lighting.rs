@@ -13,6 +13,10 @@ use std::time::{Duration, Instant, SystemTime};
 pub const ROWS: usize = 8; // 6 key rows + 2 underglow rows
 pub const COLS: usize = 22;
 const FRAME: Duration = Duration::from_millis(50);
+/// An unchanged frame is still resent this often, which also notices a re-plugged keyboard.
+const KEEPALIVE: Duration = Duration::from_secs(2);
+/// Silence this long means the PC slept: the keyboard may have left custom mode.
+const STALE: Duration = Duration::from_secs(10);
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -352,6 +356,11 @@ fn config_mtime() -> Option<SystemTime> {
     std::fs::metadata(crate::config::path()).and_then(|m| m.modified()).ok()
 }
 
+/// `sent` is the last frame the keyboard accepted, `None` after an error, reconnect or config change.
+fn needs_send(sent: Option<&(Frame, Instant)>, f: &Frame, now: Instant) -> bool {
+    sent.is_none_or(|(last, at)| last != f || now.duration_since(*at) >= KEEPALIVE)
+}
+
 /// Background thread in the tray process. Sleeps (1 s checks) while layers are off.
 pub fn spawn() {
     std::thread::Builder::new().name("layers".into()).spawn(engine).ok();
@@ -366,7 +375,7 @@ fn engine() {
     let mut dev: Option<hidapi::HidDevice> = None;
     let mut api: Option<hidapi::HidApi> = None;
     let mut retry_at = Instant::now();
-    let mut mode_sent = false;
+    let mut sent: Option<(Frame, Instant)> = None;
     let mut r = Renderer::new();
     let mut synapse = SynapseCheck::default();
     let keys: Vec<(u16, f32, f32)> = key_positions().iter().filter_map(|k| crate::keymap::default_hid(k.id).and_then(vk_for_hid).map(|vk| (vk, k.x, k.y))).collect();
@@ -378,13 +387,13 @@ fn engine() {
             if m != mtime {
                 mtime = m;
                 cfg = Config::load();
-                mode_sent = false;
+                sent = None;
             }
         }
         let active = cfg.layers_on && cfg.layers.iter().any(|l| l.on);
         if !active || synapse.get() {
             dev = None;
-            mode_sent = false;
+            sent = None;
             std::thread::sleep(Duration::from_millis(500));
             continue;
         }
@@ -407,12 +416,18 @@ fn engine() {
         }
         if let Some(d) = &dev {
             let f = r.frame(&cfg.layers, t);
-            let ok = send_frame(d, &f).and_then(|_| if mode_sent { Ok(()) } else { custom_mode(d) });
-            match ok {
-                Ok(()) => mode_sent = true,
-                Err(_) => {
-                    dev = None;
-                    mode_sent = false;
+            if sent.is_some_and(|(_, at)| at.elapsed() > STALE) {
+                sent = None;
+            }
+            if needs_send(sent.as_ref(), &f, Instant::now()) {
+                // Custom mode goes out with the first frame after anything that reset `sent`.
+                let ok = send_frame(d, &f).and_then(|_| if sent.is_some() { Ok(()) } else { custom_mode(d) });
+                match ok {
+                    Ok(()) => sent = Some((f, Instant::now())),
+                    Err(_) => {
+                        dev = None;
+                        sent = None;
+                    }
                 }
             }
         }
@@ -435,6 +450,20 @@ mod tests {
             assert!(k.col > 0 && k.col < COLS, "key {} has no column", k.id);
             assert!(seen.insert((k.row, k.col)), "two keys on cell {:?}", (k.row, k.col));
         }
+    }
+
+    #[test]
+    fn unchanged_frames_are_skipped() {
+        let mut r = Renderer::new();
+        let layers = [Layer::new(Kind::Static, [0, 0, 255])];
+        let (first, later) = (r.frame(&layers, 0.0), r.frame(&layers, 9.0));
+        let now = Instant::now();
+        assert!(needs_send(None, &first, now), "first frame and after errors");
+        let sent = Some((first, now));
+        assert!(!needs_send(sent.as_ref(), &later, now + FRAME), "static layers don't stream");
+        assert!(needs_send(sent.as_ref(), &later, now + KEEPALIVE), "keepalive");
+        let moving = r.frame(&[Layer::new(Kind::Spectrum, [0; 3])], 1.0);
+        assert!(needs_send(sent.as_ref(), &moving, now), "changed frame");
     }
 
     #[test]
