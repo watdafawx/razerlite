@@ -1,7 +1,8 @@
 name: Release
 
-# Push a tag like v0.2.0 (matching Cargo.toml's version) to build razerlite.exe
-# and attach it, plus a zip, to a GitHub release.
+# Push a tag like v0.2.0 (matching Cargo.toml's version) to build razerlite.exe,
+# sign it and attach it, plus a zip, to a GitHub release.
+# Needs the repository secret RAZERLITE_SIGNING_KEY (see README, "Updates and releases").
 on:
   push:
     tags: ["v*"]
@@ -14,6 +15,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check the signing key is set
+        shell: pwsh
+        env:
+          KEY: ${{ secrets.RAZERLITE_SIGNING_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:KEY)) { throw "Secret RAZERLITE_SIGNING_KEY is missing: refusing to publish an unsigned release" }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Check the tag matches Cargo.toml
@@ -23,11 +30,18 @@ jobs:
           if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} doesn't match Cargo.toml version $v" }
       - name: Build
         run: cargo build --release --locked
-      - name: Package
+      # Only this step sees the key, after everything has been built.
+      - name: Sign
         shell: pwsh
+        env:
+          RAZERLITE_SIGNING_KEY: ${{ secrets.RAZERLITE_SIGNING_KEY }}
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target\release\razerlite.exe dist\razerlite.exe
+          ./tools/sign-release.ps1 -Exe dist\razerlite.exe -Tag $env:GITHUB_REF_NAME
+      - name: Package
+        shell: pwsh
+        run: |
           $v = "${{ github.ref_name }}".TrimStart('v')
           $h = (Get-FileHash dist\razerlite.exe -Algorithm SHA256).Hash.ToLower()
           Set-Content -Path dist\SHA256SUMS.txt -Value "$h  razerlite.exe" -NoNewline
@@ -42,4 +56,4 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             gh release create $v --title "RazerLite $($v.TrimStart('v'))" --generate-notes
           }
-          gh release upload $v dist\razerlite.exe dist\SHA256SUMS.txt "dist\razerlite-$($v.TrimStart('v'))-win64.zip" --clobber
+          gh release upload $v dist\razerlite.exe dist\razerlite.exe.sig dist\SHA256SUMS.txt "dist\razerlite-$($v.TrimStart('v'))-win64.zip" --clobber
