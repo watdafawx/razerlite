@@ -54,14 +54,21 @@ fn main() {
         if let Some(port) = val("--dev-port").and_then(|p| p.parse().ok()) {
             devmcp::start(port, devmcp::Role::Window);
         }
-        let shared = state::spawn(demo, false);
-        let code = match ui::run(shared, mode, tab) {
+        tray::watch_close_request();
+        let role = if mode == ui::Mode::Popover { state::Role::Popover } else { state::Role::Full };
+        let shared = state::spawn(demo, role);
+        let code = match ui::run(shared.clone(), mode, tab) {
             ui::UiExit::Closed => tray::EXIT_CLOSED,
             ui::UiExit::Open(ui::Mode::Full) => tray::EXIT_OPEN_FULL,
             ui::UiExit::Open(ui::Mode::Popover) => tray::EXIT_OPEN_POPOVER,
             ui::UiExit::OpenSettings => tray::EXIT_OPEN_SETTINGS,
             ui::UiExit::Quit => tray::EXIT_QUIT,
         };
+        // Off screen first, then finish the writes: exiting now could drop or truncate them.
+        tray::window_gone();
+        if !shared.finish(state::EXIT_TIMEOUT) {
+            tray::dlog("gave up waiting for device writes");
+        }
         std::process::exit(code as i32);
     }
 
@@ -92,7 +99,7 @@ fn main() {
         child_args.extend(["--dev-port".to_string(), (port + 1).to_string()]);
     }
     *tray::CHILD_ARGS.lock().unwrap() = child_args;
-    let shared = state::spawn(demo, true);
+    let shared = state::spawn(demo, state::Role::Tray);
     if !demo {
         lighting::spawn();
     }

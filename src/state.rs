@@ -7,17 +7,39 @@ use crate::keymap;
 use anyhow::{Result, anyhow};
 use hidapi::{HidApi, HidDevice};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const BATTERY_POLL: Duration = Duration::from_secs(300);
+/// Longest a closing window process waits for its queued device writes.
+pub const EXIT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// What a process needs from the device thread.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Role {
+    /// Tray process: no per-key reads, owns the battery toasts.
+    Tray,
+    /// Popover process: no per-key reads.
+    Popover,
+    /// Full window: also reads every key's assignment.
+    Full,
+}
 
 pub enum Job {
     Refresh,
     Battery,
-    KbThresholds { keys: Vec<u8>, press: u8, release: u8 },
-    KbFunction { keys: Vec<u8>, mode: u8, f: Option<KeyFn> },
+    KbThresholds {
+        keys: Vec<u8>,
+        press: u8,
+        release: u8,
+    },
+    KbFunction {
+        keys: Vec<u8>,
+        mode: u8,
+        f: Option<KeyFn>,
+    },
     KbDebounce([u8; 4]),
     KbPolling(u8),
     KbBrightness(u8),
@@ -26,6 +48,8 @@ pub enum Job {
     MousePolling(u8),
     MouseSleep(u16),
     MouseLowBatt(u8),
+    /// Answered once every job queued before it is done. See `Shared::finish`.
+    Flush(Sender<()>),
 }
 
 #[derive(Clone, Default)]
@@ -74,6 +98,8 @@ pub struct Shared {
     pub snap: Mutex<Snapshot>,
     jobs: Mutex<Sender<Job>>,
     wakers: Mutex<Vec<(u64, Waker)>>,
+    /// The process is exiting: skip reads nobody will look at.
+    closing: AtomicBool,
 }
 
 impl Shared {
@@ -85,6 +111,20 @@ impl Shared {
             s.error = None;
         }
         let _ = self.jobs.lock().unwrap().send(j);
+    }
+    /// Call before the process exits: waits (at most `timeout`) for the queued and running jobs,
+    /// so no write is dropped or cut off. Returns false if it gave up.
+    pub fn finish(&self, timeout: Duration) -> bool {
+        self.closing.store(true, Ordering::Relaxed);
+        let (tx, rx) = std::sync::mpsc::channel();
+        // A send error means the device thread is gone, so there's nothing left to wait for.
+        if self.jobs.lock().unwrap().send(Job::Flush(tx)).is_err() {
+            return true;
+        }
+        !matches!(rx.recv_timeout(timeout), Err(RecvTimeoutError::Timeout))
+    }
+    fn closing(&self) -> bool {
+        self.closing.load(Ordering::Relaxed)
     }
     pub fn get(&self) -> Snapshot {
         self.snap.lock().unwrap().clone()
@@ -111,11 +151,14 @@ impl Shared {
     }
 }
 
-/// `light` = tray process: no per-key reads, owns low-battery toasts.
-pub fn spawn(demo: bool, light: bool) -> Arc<Shared> {
+pub fn spawn(demo: bool, role: Role) -> Arc<Shared> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let shared =
-        Arc::new(Shared { snap: Mutex::new(Snapshot { demo, busy: true, status: "Reading devices…".into(), ..Default::default() }), jobs: Mutex::new(tx.clone()), wakers: Mutex::new(Vec::new()) });
+    let shared = Arc::new(Shared {
+        snap: Mutex::new(Snapshot { demo, busy: true, status: "Reading devices…".into(), ..Default::default() }),
+        jobs: Mutex::new(tx.clone()),
+        wakers: Mutex::new(Vec::new()),
+        closing: AtomicBool::new(false),
+    });
     let s2 = shared.clone();
     std::thread::Builder::new()
         .name("razer-io".into())
@@ -123,7 +166,7 @@ pub fn spawn(demo: bool, light: bool) -> Arc<Shared> {
             if demo {
                 demo_loop(s2, rx);
             } else {
-                io_loop(s2, rx, light);
+                io_loop(s2, rx, role);
             }
         })
         .expect("spawn io thread");
@@ -143,10 +186,10 @@ struct Io {
     low_alerted: bool,
     levels_alerted: Vec<u8>,
     full_alerted: bool,
-    light: bool,
+    role: Role,
 }
 
-fn io_loop(shared: Arc<Shared>, rx: Receiver<Job>, light: bool) {
+fn io_loop(shared: Arc<Shared>, rx: Receiver<Job>, role: Role) {
     let api = match HidApi::new() {
         Ok(a) => a,
         Err(e) => {
@@ -154,7 +197,7 @@ fn io_loop(shared: Arc<Shared>, rx: Receiver<Job>, light: bool) {
             return;
         }
     };
-    let mut io = Io { api, kb: None, mouse: None, profile: 1, assigns: HashMap::new(), shared, low_alerted: false, levels_alerted: Vec::new(), full_alerted: false, light };
+    let mut io = Io { api, kb: None, mouse: None, profile: 1, assigns: HashMap::new(), shared, low_alerted: false, levels_alerted: Vec::new(), full_alerted: false, role };
     loop {
         let job = match rx.recv_timeout(BATTERY_POLL) {
             Ok(j) => j,
@@ -257,6 +300,10 @@ impl Io {
                 self.status("Low-battery level saved");
                 Ok(())
             }
+            Job::Flush(done) => {
+                let _ = done.send(());
+                Ok(())
+            }
         }
     }
 
@@ -282,7 +329,7 @@ impl Io {
         let warn = self.shared.get().mouse.map(|m| m.low_batt).unwrap_or(15).max(5);
         if b <= warn && !c && !self.low_alerted {
             self.low_alerted = true;
-            if self.light && cfg.low_battery_toast {
+            if self.role == Role::Tray && cfg.low_battery_toast {
                 toast("Viper V3 Pro battery low", &format!("{b}% left. Plug it in soon."));
             }
         } else if b > warn + 5 || c {
@@ -290,11 +337,11 @@ impl Io {
         }
         let (fire, keep) = level_alerts(b, c, &cfg.battery_levels, &self.levels_alerted);
         self.levels_alerted = keep;
-        if let (Some(l), true) = (fire, self.light) {
+        if let (Some(l), true) = (fire, self.role == Role::Tray) {
             toast("Viper V3 Pro battery", &format!("Down to {b}% (your {l}% alert)."));
         }
         let full = c && b >= 100;
-        if full && !self.full_alerted && self.light && cfg.full_charge_toast {
+        if full && !self.full_alerted && self.role == Role::Tray && cfg.full_charge_toast {
             toast("Viper V3 Pro charged", "Battery is full. You can unplug it.");
         }
         self.full_alerted = full || (c && self.full_alerted);
@@ -341,7 +388,7 @@ impl Io {
             ..Default::default()
         };
         self.shared.update(|s| s.kb = Some(st));
-        if self.light {
+        if self.role != Role::Full {
             return Ok(());
         }
 
@@ -350,6 +397,10 @@ impl Io {
         let (mut th, mut fns) = (HashMap::new(), HashMap::new());
         let mut fails = 0;
         for (i, &k) in ids.iter().enumerate() {
+            // Queued writes must not wait behind reads for a window that's gone.
+            if self.shared.closing() {
+                return Ok(());
+            }
             for mode in 0..=1u8 {
                 match d::kb_get_key(kb, self.profile, k, mode) {
                     Ok(a) => {
@@ -492,6 +543,10 @@ fn demo_loop(shared: Arc<Shared>, rx: Receiver<Job>) {
             Job::MousePolling(c) => mouse.polling = c,
             Job::MouseSleep(s) => mouse.sleep = s,
             Job::MouseLowBatt(p) => mouse.low_batt = p,
+            Job::Flush(done) => {
+                let _ = done.send(());
+                continue;
+            }
         }
         let (k, m) = (kb.clone(), mouse.clone());
         shared.update(|s| {
@@ -548,6 +603,28 @@ fn level_alerts(b: u8, charging: bool, levels: &[u8], alerted: &[u8]) -> (Option
 
 pub fn toast(title: &str, body: &str) {
     let _ = tauri_winrt_notification::Toast::new(tauri_winrt_notification::Toast::POWERSHELL_APP_ID).title(title).text1(body).show();
+}
+
+#[cfg(test)]
+mod finish_tests {
+    use super::*;
+
+    #[test]
+    fn finish_runs_queued_jobs_first() {
+        let s = spawn(true, Role::Popover);
+        s.send(Job::KbBrightness(7));
+        s.send(Job::MouseSleep(600));
+        assert!(s.finish(Duration::from_secs(10)));
+        let snap = s.get();
+        assert_eq!((snap.kb.unwrap().brightness, snap.mouse.unwrap().sleep), (7, 600));
+    }
+
+    #[test]
+    fn finish_gives_up_after_the_timeout() {
+        let s = spawn(true, Role::Popover);
+        s.send(Job::KbBrightness(7));
+        assert!(!s.finish(Duration::from_millis(1)));
+    }
 }
 
 #[cfg(test)]
