@@ -17,6 +17,8 @@ Rust + egui, one 5.4 MB exe. Runs in the tray like Synapse: **12 MB RAM, 0% CPU*
   Tooltip shows the mouse battery; the icon gets an amber dot when it's low and goes grey when Synapse is blocking.
 - **Each window is its own short-lived process** (`razerlite --window full|popover`). Closing it frees the GPU
   driver's memory (~90 MB), so the tray process stays tiny. The close button hides to tray (setting).
+- **Start menu**: each tray start creates or refreshes a `RazerLite` shortcut, so it's there after the first run
+  and after updates, and follows the exe if you move it.
 - **Start with Windows**: HKCU Run key → `razerlite.exe --tray`. Toggle in Settings or the tray menu.
 - **Low-battery notification**: Windows toast at the mouse's warning level (battery is read every 5 minutes).
   Opt in to extra alerts at 75/50/30/20/10/5% and a fully-charged alert in Settings.

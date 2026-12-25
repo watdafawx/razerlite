@@ -12,6 +12,7 @@ mod macros;
 mod mcp;
 mod mouse_buttons;
 mod proto;
+mod shortcut;
 mod state;
 mod tray;
 mod ui;
@@ -94,6 +95,9 @@ fn main() {
     if !demo && !dev {
         update::cleanup();
         update::spawn();
+        if !update::is_dev_build() {
+            shortcut::ensure();
+        }
     }
     let mut child_args = Vec::new();
     if demo {
