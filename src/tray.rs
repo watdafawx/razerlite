@@ -209,6 +209,7 @@ pub fn run(shared: Arc<Shared>, open_first: Option<Mode>) {
                     if let Some(c) = child.take() {
                         c.kill();
                     }
+                    crate::background::window_opening();
                     child = Child::spawn(mode);
                 }
             }

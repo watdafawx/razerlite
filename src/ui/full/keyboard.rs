@@ -555,7 +555,7 @@ impl App {
                 });
                 ui.add_space(14.0);
                 panel(ui, "Not on the keyboard", |ui| {
-                    hint(ui, "Synapse does these in software through its driver, so they need RazerLite running in the background. Planned:");
+                    hint(ui, "Synapse does these in software through its driver, so they need RazerLite running in the background. Not supported on keys yet (macros work on mouse buttons):");
                     ui.label(RichText::new("Controller / joystick (gamepad emulation) · Launch program · Macros · Switch lighting effect · Inter-device").color(DIM).size(12.5));
                 });
             }

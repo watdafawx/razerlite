@@ -13,6 +13,9 @@ pub enum MacroStep {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Macro {
+    /// Set when a mouse button is first bound to it (0 = never bound)
+    #[serde(default)]
+    pub id: u32,
     pub name: String,
     pub steps: Vec<MacroStep>,
     /// 0 = recorded delays, 1 = fixed 20 ms, 2 = none
@@ -34,17 +37,35 @@ pub struct Config {
     /// Install new GitHub releases automatically (checked at start and every 12 h).
     pub auto_update: bool,
     pub macros: Vec<Macro>,
+    /// Which macro each carrier key (F13–F24) plays. The mouse buttons send those keys.
+    pub mouse_macros: Vec<crate::macros::MacroBind>,
+    /// Mouse settings per game
+    pub games: Vec<crate::games::GameProfile>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { close_to_tray: true, low_battery_toast: true, battery_levels: Vec::new(), full_charge_toast: false, layers: Vec::new(), layers_on: false, auto_update: true, macros: Vec::new() }
+        Self {
+            close_to_tray: true,
+            low_battery_toast: true,
+            battery_levels: Vec::new(),
+            full_charge_toast: false,
+            layers: Vec::new(),
+            layers_on: false,
+            auto_update: true,
+            macros: Vec::new(),
+            mouse_macros: Vec::new(),
+            games: Vec::new(),
+        }
     }
 }
 
+/// Set by `--demo`: demo button and macro assignments must not end up in the real config.
+pub static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn path() -> PathBuf {
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    base.join("RazerLite").join("config.json")
+    base.join("RazerLite").join(if DEMO.load(std::sync::atomic::Ordering::Relaxed) { "config.demo.json" } else { "config.json" })
 }
 
 impl Config {

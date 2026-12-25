@@ -199,6 +199,11 @@ fn window_tools() -> Vec<Value> {
         ),
         t("key", "Press and release a key by egui name (e.g. Escape, Enter, A).", json!({"key":{"type":"string"}})),
         t("type", "Type text into the focused field.", json!({"text":{"type":"string"}})),
+        t(
+            "macro_press",
+            "Press or release a macro carrier key (slot 0-11 = F13-F24) in the tray app, as if the mouse had sent it. Plays into the focused window.",
+            json!({"slot":{"type":"integer"},"down":{"type":"boolean"}}),
+        ),
         t("scroll", "Scroll at x,y; dy positive = down.", json!({"x":{"type":"number"},"y":{"type":"number"},"dy":{"type":"number"}})),
     ]
 }
@@ -268,6 +273,10 @@ fn call(name: &str, a: &Value) -> Value {
                 vec![Event::PointerMoved(p)],
                 vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -dy), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE }],
             ])
+        }
+        "macro_press" => {
+            let hit = crate::macros::trigger(a["slot"].as_u64().unwrap_or(99) as usize, a["down"].as_bool().unwrap_or(true));
+            text(json!(if hit { "handled" } else { "no macro on this slot" }))
         }
         _ => {
             // device tools
