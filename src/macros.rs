@@ -183,13 +183,14 @@ impl Stop {
 
 /// Where key events go. `SendInput`, or a list in tests.
 trait Out {
-    fn key(&mut self, k: Vk, up: bool);
+    /// False = Windows didn't take the event.
+    fn key(&mut self, k: Vk, up: bool) -> bool;
 }
 
 struct Inject;
 
 impl Out for Inject {
-    fn key(&mut self, k: Vk, up: bool) {
+    fn key(&mut self, k: Vk, up: bool) -> bool {
         let mut flags = if up { KEYEVENTF_KEYUP } else { 0 };
         if k.ext {
             flags |= KEYEVENTF_EXTENDEDKEY;
@@ -199,7 +200,7 @@ impl Out for Inject {
             let scan = MapVirtualKeyW(k.code as u32, MAPVK_VK_TO_VSC) as u16;
             let ki = KEYBDINPUT { wVk: k.code, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: INJECT_MARK };
             let i = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } };
-            SendInput(1, &i, std::mem::size_of::<INPUT>() as i32);
+            SendInput(1, &i, std::mem::size_of::<INPUT>() as i32) == 1
         }
     }
 }
@@ -214,10 +215,13 @@ fn has_keys(steps: &[MacroStep]) -> bool {
 
 /// Play until done or stopped. Every key the macro pressed is released on the way out,
 /// also when it was stopped halfway or recorded without a release.
-fn play(steps: &[MacroStep], delay_mode: u8, play: Play, out: &mut impl Out, stop: &Stop) {
+/// False = Windows refused a key event, and the macro stopped there.
+#[must_use]
+fn play(steps: &[MacroStep], delay_mode: u8, play: Play, out: &mut impl Out, stop: &Stop) -> bool {
     if !has_keys(steps) {
-        return;
+        return true;
     }
+    let mut ok = true;
     let mut down: Vec<Vk> = Vec::new();
     let mut round = 0u32;
     'play: while !stop.is_set() {
@@ -239,25 +243,41 @@ fn play(steps: &[MacroStep], delay_mode: u8, play: Play, out: &mut impl Out, sto
                     }
                     first = false;
                     let up = matches!(s, MacroStep::Up(_));
+                    if !out.key(k, up) {
+                        ok = false;
+                        break 'play;
+                    }
                     down.retain(|d| *d != k);
                     if !up {
                         down.push(k);
                     }
-                    out.key(k, up);
                 }
             }
         }
-        for k in down.drain(..).rev() {
-            out.key(k, true);
+        ok &= release(&mut down, out);
+        if !ok {
+            break;
         }
         round += 1;
         if matches!(play, Play::Times(n) if round >= n.max(1) as u32) || stop.wait(if delay_mode == 1 { FIXED_DELAY } else { ROUND_GAP }) {
             break;
         }
     }
-    for k in down.into_iter().rev() {
-        out.key(k, true);
+    release(&mut down, out) && ok
+}
+
+/// Let go of the keys, trying a refused one a few more times: a stuck key is worse than a late one.
+fn release(down: &mut Vec<Vk>, out: &mut impl Out) -> bool {
+    let mut ok = true;
+    for k in down.drain(..).rev() {
+        ok &= (0..5).any(|i| {
+            if i > 0 {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            out.key(k, true)
+        });
     }
+    ok
 }
 
 // ---------------------------------------------------------------- engine (tray process)
@@ -332,7 +352,10 @@ pub fn trigger(slot: usize, down: bool) -> bool {
         Err(swallow) => return swallow,
     };
     let spawned = std::thread::Builder::new().name("macro".into()).spawn(move || {
-        play(&steps, delay_mode, mode, &mut Inject, &stop);
+        if !play(&steps, delay_mode, mode, &mut Inject, &stop) {
+            crate::tray::dlog("macro: Windows refused a key event");
+            crate::state::toast("RazerLite macro stopped", "Windows blocked one of its key presses.");
+        }
         with(|e| e.running[slot] = None);
         ENDED.notify_all();
     });
@@ -541,8 +564,9 @@ mod tests {
     #[derive(Default)]
     struct Log(Vec<(String, bool)>);
     impl Out for Log {
-        fn key(&mut self, k: Vk, up: bool) {
+        fn key(&mut self, k: Vk, up: bool) -> bool {
             self.0.push((vk_name(k), up));
+            true
         }
     }
     fn down(n: &str) -> MacroStep {
@@ -553,8 +577,34 @@ mod tests {
     }
     fn run(steps: &[MacroStep], mode: u8, p: Play, stop: &Stop) -> Vec<(String, bool)> {
         let mut o = Log::default();
-        play(steps, mode, p, &mut o, stop);
+        assert!(play(steps, mode, p, &mut o, stop));
         o.0
+    }
+
+    /// Takes `ok` events, then refuses the next `refuse`.
+    struct Blocked {
+        log: Log,
+        ok: usize,
+        refuse: usize,
+    }
+    impl Out for Blocked {
+        fn key(&mut self, k: Vk, up: bool) -> bool {
+            if self.ok > 0 {
+                self.ok -= 1;
+            } else if self.refuse > 0 {
+                self.refuse -= 1;
+                return false;
+            }
+            self.log.key(k, up)
+        }
+    }
+
+    #[test]
+    fn a_refused_press_stops_the_macro_and_releases_what_is_held() {
+        // A is down, B is refused; the first try to release A is refused too.
+        let mut o = Blocked { log: Log::default(), ok: 1, refuse: 2 };
+        assert!(!play(&[down("A"), down("B"), up("B"), up("A")], 1, Play::Times(3), &mut o, &Stop::default()));
+        assert_eq!(o.log.0, [("A".to_string(), false), ("A".to_string(), true)]);
     }
 
     #[test]

@@ -433,8 +433,9 @@ impl App {
                 let ui = ui2;
                 panel(ui, "Debounce", |ui| {
                     hint(ui, "3–5 ms release debounce stops chatter.");
-                    let a = slider_row(ui, "Press", &mut self.debounce[0], 0..=20, " ms");
-                    let b = slider_row(ui, "Release", &mut self.debounce[2], 0..=20, " ms");
+                    // Writing without having read it would replace the parts not shown here with zeros.
+                    let known = kb.unread & crate::state::UNREAD_DEBOUNCE == 0;
+                    let (a, b) = ui.add_enabled_ui(known, |ui| (slider_row(ui, "Press", &mut self.debounce[0], 0..=20, " ms"), slider_row(ui, "Release", &mut self.debounce[2], 0..=20, " ms"))).inner;
                     if [a, b].iter().any(|r| r.drag_stopped() || (r.changed() && !r.dragged())) {
                         self.send(Job::KbDebounce(self.debounce));
                     }

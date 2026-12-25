@@ -110,7 +110,6 @@ impl Config {
         (salvage(&bytes), warning)
     }
 
-    /// Write to a temp file and rename it over `p`, so readers never see half a file.
     fn save_to(&self, p: &Path) -> io::Result<()> {
         if UNREADABLE.lock().unwrap().iter().any(|u| u == p) {
             return Err(io::Error::other("the file couldn't be read earlier"));
@@ -121,18 +120,22 @@ impl Config {
         {
             backup(p, &old)?;
         }
-        if let Some(d) = p.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        static SEQ: AtomicU32 = AtomicU32::new(0);
-        let tmp = p.with_extension(format!("{}-{}.tmp", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
-        let text = serde_json::to_string_pretty(self)?;
-        let written = std::fs::File::create(&tmp).and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all())).and_then(|()| retry(|| std::fs::rename(&tmp, p)));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        written
+        write_atomic(p, &serde_json::to_string_pretty(self)?)
     }
+}
+
+/// Write to a temp file and rename it over `p`, so readers never see half a file.
+pub fn write_atomic(p: &Path, text: &str) -> io::Result<()> {
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+    let tmp = p.with_extension(format!("{}-{}.tmp", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    let written = std::fs::File::create(&tmp).and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all())).and_then(|()| retry(|| std::fs::rename(&tmp, p)));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
 }
 
 /// Files that exist but couldn't be read: saving over them would lose what's in them.

@@ -3,11 +3,13 @@
 use super::theme::*;
 use super::widgets::*;
 use super::{App, Mode, UiExit, art};
-use crate::device::{self as d, Effect};
-use crate::state::Job;
+use crate::device::Effect;
+use crate::state::{Job, UNREAD_BRIGHTNESS, UNREAD_EFFECT};
 use egui::{Align, Color32, Layout, RichText, Sense, Stroke, StrokeKind, vec2};
 
 const RATES: [u16; 4] = [1000, 2000, 4000, 8000];
+/// The cable tops out at 1000 Hz.
+const WIRED_RATES: [u16; 3] = [125, 500, 1000];
 const SWATCHES: [[u8; 3]; 6] = [[68, 214, 44], [239, 68, 68], [59, 130, 246], [168, 85, 247], [249, 115, 22], [255, 255, 255]];
 
 impl App {
@@ -74,12 +76,11 @@ impl App {
                         s.active = i as u8 + 1;
                         self.send(Job::MouseStages(s));
                     }
-                    let rate = d::MOUSE_RATES.iter().find(|r| r.1 == m.polling).and_then(|r| RATES.iter().position(|x| *x == r.0));
-                    let labels = RATES.map(|r| r.to_string());
-                    if let Some(i) = setting(ui, "Hz", &labels.each_ref().map(String::as_str), rate)
-                        && let Some(r) = d::MOUSE_RATES.iter().find(|r| r.0 == RATES[i])
-                    {
-                        self.send(Job::MousePolling(r.1));
+                    let rates: &[u16] = if m.wired { &WIRED_RATES } else { &RATES };
+                    let labels: Vec<String> = rates.iter().map(|r| r.to_string()).collect();
+                    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+                    if let Some(i) = setting(ui, "Hz", &labels, rates.iter().position(|&r| r == m.polling)) {
+                        self.send(Job::MousePolling(rates[i]));
                     }
                 });
             });
@@ -110,10 +111,12 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Light").color(TXT));
                 ui.spacing_mut().slider_width = ui.available_width() - 48.0;
-                let resp = ui.add(egui::Slider::new(&mut self.bright, 0..=255).show_value(false).trailing_fill(true));
+                let known = k.unread & UNREAD_BRIGHTNESS == 0;
+                let resp = ui.add_enabled(known, egui::Slider::new(&mut self.bright, 0..=255).show_value(false).trailing_fill(true));
                 // Fixed width, so the number changing length doesn't move anything.
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(format!("{}%", self.bright as u32 * 100 / 255)).color(FG));
+                    let value = if known { format!("{}%", self.bright as u32 * 100 / 255) } else { "?".into() };
+                    ui.label(RichText::new(value).color(FG));
                 });
                 if resp.drag_stopped() || (resp.changed() && !resp.dragged()) {
                     self.send(Job::KbBrightness(self.bright));
@@ -123,7 +126,7 @@ impl App {
                 const EFFECTS: [Effect; 3] = [Effect::Static, Effect::Spectrum, Effect::Off];
                 let swatches = SWATCHES.len() as f32 * (18.0 + 6.0);
                 let width = ui.available_width() - swatches - 4.0;
-                if let Some(i) = seg_fill(ui, &["Static", "Spectrum", "Off"], EFFECTS.iter().position(|&e| e == k.effect), width) {
+                if let Some(i) = seg_fill(ui, &["Static", "Spectrum", "Off"], EFFECTS.iter().position(|&e| e == k.effect && k.unread & UNREAD_EFFECT == 0), width) {
                     self.send(Job::KbEffect(EFFECTS[i], k.color, 2));
                 }
                 ui.add_space(4.0);
@@ -131,7 +134,7 @@ impl App {
                     let (r, resp) = ui.allocate_exact_size(vec2(18.0, 28.0), Sense::click());
                     let r = egui::Rect::from_center_size(r.center(), vec2(18.0, 18.0));
                     ui.painter().rect_filled(r, 9, Color32::from_rgb(c[0], c[1], c[2]));
-                    if k.color == c && !matches!(k.effect, Effect::Spectrum | Effect::Off) {
+                    if k.unread & UNREAD_EFFECT == 0 && k.color == c && !matches!(k.effect, Effect::Spectrum | Effect::Off) {
                         ui.painter().circle_stroke(r.center(), 11.0, Stroke::new(1.5, FG));
                     }
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {

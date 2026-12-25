@@ -1,7 +1,7 @@
 //! Mouse tab: performance and power panels.
 
 use super::{empty, two_panels};
-use crate::state::Job;
+use crate::state::{Job, UNREAD_LOW_BATT, UNREAD_SLEEP};
 use crate::ui::theme::*;
 use crate::ui::widgets::*;
 use crate::ui::{App, Sub};
@@ -132,11 +132,12 @@ impl App {
             {
                 let ui = ui2;
                 panel(ui, "Polling rate", |ui| {
-                    hint(ui, "4000 / 8000 Hz need the HyperPolling dongle and use more battery.");
-                    let names = ["125", "250", "500", "1000", "2000", "4000", "8000"];
-                    let codes = [0x40u8, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01];
-                    if let Some(i) = seg(ui, &names, codes.iter().position(|&c| c == m.polling), true) {
-                        self.send(Job::MousePolling(codes[i]));
+                    hint(ui, if m.wired { "Up to 1000 Hz over the cable." } else { "4000 / 8000 Hz need the HyperPolling dongle and use more battery." });
+                    let rates: Vec<u16> = crate::device::mouse_rates(m.wired).iter().rev().map(|r| r.0).collect();
+                    let names: Vec<String> = rates.iter().map(|r| r.to_string()).collect();
+                    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                    if let Some(i) = seg(ui, &names, rates.iter().position(|&r| r == m.polling), true) {
+                        self.send(Job::MousePolling(rates[i]));
                     }
                     ui.label(RichText::new("Hz").color(DIM).size(12.0));
                 });
@@ -160,11 +161,11 @@ impl App {
             {
                 let ui = ui2;
                 panel(ui, "Power saving", |ui| {
-                    let a = slider_row(ui, "Sleep after", &mut self.sleep_min, 1..=15, " min");
+                    let a = ui.add_enabled_ui(m.unread & UNREAD_SLEEP == 0, |ui| slider_row(ui, "Sleep after", &mut self.sleep_min, 1..=15, " min")).inner;
                     if a.drag_stopped() || (a.changed() && !a.dragged()) {
                         self.send(Job::MouseSleep(self.sleep_min * 60));
                     }
-                    let b = slider_row(ui, "Low battery at", &mut self.low_batt, 5..=50, "%");
+                    let b = ui.add_enabled_ui(m.unread & UNREAD_LOW_BATT == 0, |ui| slider_row(ui, "Low battery at", &mut self.low_batt, 5..=50, "%")).inner;
                     if b.drag_stopped() || (b.changed() && !b.dragged()) {
                         self.send(Job::MouseLowBatt(self.low_batt));
                     }

@@ -47,7 +47,8 @@ pub enum Job {
     KbBrightness(u8),
     KbEffect(Effect, [u8; 3], u8),
     MouseStages(DpiStages),
-    MousePolling(u8),
+    /// Hz
+    MousePolling(u16),
     MouseSleep(u16),
     MouseLowBatt(u8),
     /// Answered once every job queued before it is done. See `Shared::finish`.
@@ -81,6 +82,31 @@ pub struct KbState {
     /// (key id, layer) -> function
     pub functions: HashMap<(u8, u8), KeyFn>,
     pub keys_loaded: bool,
+    /// Settings (`UNREAD_*`) that have never been read: what's in the field is a placeholder.
+    pub unread: u8,
+}
+
+pub const UNREAD_BRIGHTNESS: u8 = 1;
+pub const UNREAD_EFFECT: u8 = 2;
+pub const UNREAD_DEBOUNCE: u8 = 4;
+pub const UNREAD_POLLING: u8 = 8;
+pub const UNREAD_SLEEP: u8 = 16;
+pub const UNREAD_LOW_BATT: u8 = 32;
+
+/// A setting that was just read, else the last one read, else a placeholder marked as such.
+/// Failures are collected in `failed`, to be reported and retried.
+fn keep<T>(read: Result<T>, last: Option<T>, placeholder: T, flag: u8, name: &'static str, unread: &mut u8, failed: &mut Vec<&'static str>) -> T {
+    read.unwrap_or_else(|_| {
+        failed.push(name);
+        last.unwrap_or_else(|| {
+            *unread |= flag;
+            placeholder
+        })
+    })
+}
+
+fn read_error(device: &str, failed: &[&str]) -> Result<()> {
+    if failed.is_empty() { Ok(()) } else { Err(anyhow!("couldn't read {} from the {device}, trying again", failed.join(", "))) }
 }
 
 #[derive(Clone, Default)]
@@ -88,7 +114,11 @@ pub struct MouseState {
     pub fw: String,
     pub stages: DpiStages,
     pub dpi: (u16, u16),
-    pub polling: u8,
+    /// Hz, 0 if never read
+    pub polling: u16,
+    /// Over the cable, which limits the polling rate
+    pub wired: bool,
+    pub unread: u8,
     pub battery: u8,
     pub charging: bool,
     pub sleep: u16,
@@ -113,7 +143,7 @@ pub struct Snapshot {
 /// draws filled in on its first frame; its own reads then replace them.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Seed {
-    kb: Option<(Effect, [u8; 3], u8)>,
+    kb: Option<(Effect, [u8; 3], u8, u8)>,
     mouse: Option<SeedMouse>,
     synapse: bool,
 }
@@ -122,7 +152,9 @@ pub struct Seed {
 struct SeedMouse {
     stages: DpiStages,
     dpi: (u16, u16),
-    polling: u8,
+    polling: u16,
+    wired: bool,
+    unread: u8,
     battery: u8,
     charging: bool,
     low_batt: u8,
@@ -132,8 +164,17 @@ impl Seed {
     /// Hex, so it survives a command line without quoting.
     pub fn encode(s: &Snapshot) -> String {
         let seed = Seed {
-            kb: s.kb.as_ref().map(|k| (k.effect, k.color, k.brightness)),
-            mouse: s.mouse.as_ref().map(|m| SeedMouse { stages: m.stages.clone(), dpi: m.dpi, polling: m.polling, battery: m.battery, charging: m.charging, low_batt: m.low_batt }),
+            kb: s.kb.as_ref().map(|k| (k.effect, k.color, k.brightness, k.unread)),
+            mouse: s.mouse.as_ref().map(|m| SeedMouse {
+                stages: m.stages.clone(),
+                dpi: m.dpi,
+                polling: m.polling,
+                wired: m.wired,
+                unread: m.unread,
+                battery: m.battery,
+                charging: m.charging,
+                low_batt: m.low_batt,
+            }),
             synapse: s.synapse_running,
         };
         serde_json::to_vec(&seed).unwrap_or_default().iter().map(|b| format!("{b:02x}")).collect()
@@ -145,8 +186,18 @@ impl Seed {
     }
 
     fn apply(self, s: &mut Snapshot) {
-        s.kb = self.kb.map(|(effect, color, brightness)| KbState { effect, color, brightness, ..Default::default() });
-        s.mouse = self.mouse.map(|m| MouseState { stages: m.stages, dpi: m.dpi, polling: m.polling, battery: m.battery, charging: m.charging, low_batt: m.low_batt, ..Default::default() });
+        s.kb = self.kb.map(|(effect, color, brightness, unread)| KbState { effect, color, brightness, unread, ..Default::default() });
+        s.mouse = self.mouse.map(|m| MouseState {
+            stages: m.stages,
+            dpi: m.dpi,
+            polling: m.polling,
+            wired: m.wired,
+            unread: m.unread,
+            battery: m.battery,
+            charging: m.charging,
+            low_batt: m.low_batt,
+            ..Default::default()
+        });
         s.synapse_running = self.synapse;
     }
 }
@@ -375,26 +426,36 @@ impl Io {
             Job::KbFunction { keys, mode, f } => self.functions(&keys, mode, f),
             Job::KbDebounce(v) => {
                 d::kb_set_debounce(self.kb()?, v)?;
-                self.kb_mut(|k| k.debounce = v);
+                self.kb_mut(|k| {
+                    k.debounce = v;
+                    k.unread &= !UNREAD_DEBOUNCE
+                });
                 self.status("Debounce saved");
                 Ok(())
             }
             Job::KbPolling(c) => {
                 d::kb_set_polling(self.kb()?, c)?;
-                self.kb_mut(|k| k.polling = c);
+                self.kb_mut(|k| {
+                    k.polling = c;
+                    k.unread &= !UNREAD_POLLING
+                });
                 self.status("Keyboard polling rate saved");
                 Ok(())
             }
             Job::KbBrightness(v) => {
                 d::kb_set_brightness(self.kb()?, v)?;
-                self.kb_mut(|k| k.brightness = v);
+                self.kb_mut(|k| {
+                    k.brightness = v;
+                    k.unread &= !UNREAD_BRIGHTNESS
+                });
                 Ok(())
             }
             Job::KbEffect(e, rgb, s) => {
                 d::kb_set_effect(self.kb()?, e, rgb, s)?;
                 self.kb_mut(|k| {
                     k.effect = e;
-                    k.color = rgb
+                    k.color = rgb;
+                    k.unread &= !UNREAD_EFFECT
                 });
                 self.status(format!("Lighting: {}", e.name()));
                 Ok(())
@@ -404,21 +465,30 @@ impl Io {
                 self.status("DPI saved");
                 self.refresh_mouse()
             }
-            Job::MousePolling(c) => {
-                d::mouse_set_polling(self.mouse()?, c)?;
-                self.mouse_mut(|m| m.polling = c);
+            Job::MousePolling(hz) => {
+                d::mouse_set_polling(self.mouse()?, hz)?;
+                self.mouse_mut(|m| {
+                    m.polling = hz;
+                    m.unread &= !UNREAD_POLLING
+                });
                 self.status("Mouse polling rate saved");
                 Ok(())
             }
             Job::MouseSleep(s) => {
                 d::mouse_set_sleep(self.mouse()?, s)?;
-                self.mouse_mut(|m| m.sleep = s);
+                self.mouse_mut(|m| {
+                    m.sleep = s;
+                    m.unread &= !UNREAD_SLEEP
+                });
                 self.status("Sleep timer saved");
                 Ok(())
             }
             Job::MouseLowBatt(p) => {
                 d::mouse_set_low_batt(self.mouse()?, p)?;
-                self.mouse_mut(|m| m.low_batt = p);
+                self.mouse_mut(|m| {
+                    m.low_batt = p;
+                    m.unread &= !UNREAD_LOW_BATT
+                });
                 self.status("Low-battery level saved");
                 Ok(())
             }
@@ -539,25 +609,37 @@ impl Io {
     }
 
     fn refresh_mouse(&mut self) -> Result<()> {
+        let old = self.shared.get().mouse;
+        let mut failed = Vec::new();
         let st = match &self.mouse {
             Some(m) => {
                 let (battery, charging) = d::mouse_battery(m)?;
+                let wired = d::mouse_is_wired(m);
+                // What was read over the other connection doesn't say anything about this one.
+                let last = old.filter(|o| o.wired == wired);
+                let known = |flag: u8| last.as_ref().filter(|o| o.unread & flag == 0);
+                let mut unread = 0;
+                let polling = keep(d::mouse_get_polling(m), known(UNREAD_POLLING).map(|o| o.polling), 0, UNREAD_POLLING, "polling rate", &mut unread, &mut failed);
+                let sleep = keep(d::mouse_get_sleep(m), known(UNREAD_SLEEP).map(|o| o.sleep), 0, UNREAD_SLEEP, "sleep timer", &mut unread, &mut failed);
+                let low_batt = keep(d::mouse_get_low_batt(m), known(UNREAD_LOW_BATT).map(|o| o.low_batt), 0, UNREAD_LOW_BATT, "low-battery level", &mut unread, &mut failed);
                 Some(MouseState {
                     fw: d::firmware(m).unwrap_or_default(),
                     stages: d::mouse_get_stages(m)?,
                     dpi: d::mouse_get_dpi(m)?,
-                    polling: d::mouse_get_polling(m).unwrap_or(0),
+                    polling,
+                    wired,
+                    unread,
                     battery,
                     charging,
-                    sleep: d::mouse_get_sleep(m).unwrap_or(0),
-                    low_batt: d::mouse_get_low_batt(m).unwrap_or(0),
+                    sleep,
+                    low_batt,
                     buttons: if self.role != Role::Full { None } else { mb::read_all(m).ok() },
                 })
             }
             None => None,
         };
         self.shared.update(|s| s.mouse = st);
-        Ok(())
+        read_error("mouse", &failed)
     }
 
     fn refresh_kb(&mut self) -> Result<()> {
@@ -567,20 +649,18 @@ impl Io {
         };
         let profs = d::kb_profiles(kb)?;
         self.profile = profs.active;
-        let (effect, color) = d::kb_get_effect(kb).map(|(e, c, _)| (e, c)).unwrap_or((Effect::Static, [68, 214, 44]));
-        let st = KbState {
-            fw: d::firmware(kb).unwrap_or_default(),
-            profile: profs.active,
-            debounce: d::kb_get_debounce(kb).unwrap_or_default(),
-            polling: d::kb_get_polling(kb).unwrap_or(1),
-            brightness: d::kb_get_brightness(kb).unwrap_or(255),
-            effect,
-            color,
-            ..Default::default()
-        };
+        let old = self.shared.get().kb;
+        let known = |flag: u8| old.as_ref().filter(|o| o.unread & flag == 0);
+        let (mut unread, mut failed) = (0, Vec::new());
+        let effect = d::kb_get_effect(kb).map(|(e, c, _)| (e, c));
+        let (effect, color) = keep(effect, known(UNREAD_EFFECT).map(|o| (o.effect, o.color)), (Effect::Static, [68, 214, 44]), UNREAD_EFFECT, "lighting effect", &mut unread, &mut failed);
+        let debounce = keep(d::kb_get_debounce(kb), known(UNREAD_DEBOUNCE).map(|o| o.debounce), [0; 4], UNREAD_DEBOUNCE, "debounce", &mut unread, &mut failed);
+        let polling = keep(d::kb_get_polling(kb), known(UNREAD_POLLING).map(|o| o.polling), 0, UNREAD_POLLING, "polling rate", &mut unread, &mut failed);
+        let brightness = keep(d::kb_get_brightness(kb), known(UNREAD_BRIGHTNESS).map(|o| o.brightness), 0, UNREAD_BRIGHTNESS, "brightness", &mut unread, &mut failed);
+        let st = KbState { fw: d::firmware(kb).unwrap_or_default(), profile: profs.active, debounce, polling, brightness, effect, color, unread, ..Default::default() };
         self.shared.update(|s| s.kb = Some(st));
         if self.role != Role::Full {
-            return Ok(());
+            return read_error("keyboard", &failed);
         }
 
         self.assigns.clear();
@@ -619,7 +699,7 @@ impl Io {
             k.functions = fns;
             k.keys_loaded = true;
         });
-        Ok(())
+        read_error("keyboard", &failed)
     }
 
     fn assign(&mut self, k: u8, mode: u8) -> Result<KeyAssign> {
@@ -692,7 +772,9 @@ fn demo_loop(shared: Arc<Shared>, rx: Receiver<Job>) {
         fw: "1.11".into(),
         stages: DpiStages { active: 3, stages: vec![(400, 400), (800, 800), (1200, 1200), (1600, 1600)] },
         dpi: (1200, 1200),
-        polling: 0x08,
+        polling: 1000,
+        wired: false,
+        unread: 0,
         battery: 98,
         charging: false,
         sleep: 120,
@@ -749,7 +831,7 @@ fn demo_loop(shared: Arc<Shared>, rx: Receiver<Job>) {
             Job::MouseGame(g) => {
                 error = game.apply(&mut mouse, g.as_ref()).err();
                 crate::background::game_done(error.is_none());
-                crate::tray::dlog(format!("demo mouse: {} DPI, polling code {:#04x}, {:?}", mouse.dpi.0, mouse.polling, error));
+                crate::tray::dlog(format!("demo mouse: {} DPI, {} Hz, {:?}", mouse.dpi.0, mouse.polling, error));
             }
         }
         let (k, m) = (kb.clone(), mouse.clone());
@@ -782,10 +864,10 @@ impl crate::games::LiveMouse for &mut MouseState {
         Ok(())
     }
     fn polling(&self) -> Result<u16> {
-        d::MOUSE_RATES.iter().find(|r| r.1 == self.polling).map(|r| r.0).ok_or_else(|| anyhow!("unknown polling rate"))
+        Ok(self.polling)
     }
     fn set_polling(&mut self, hz: u16) -> Result<()> {
-        self.polling = d::MOUSE_RATES.iter().find(|r| r.0 == hz).ok_or_else(|| anyhow!("unsupported polling rate"))?.1;
+        self.polling = hz;
         Ok(())
     }
 }
@@ -844,15 +926,32 @@ mod seed_tests {
     fn a_popover_starts_with_the_trays_values() {
         let from = Snapshot {
             kb: Some(KbState { effect: Effect::Spectrum, color: [1, 2, 3], brightness: 90, ..Default::default() }),
-            mouse: Some(MouseState { battery: 77, polling: 0x08, stages: DpiStages { active: 1, stages: vec![(800, 800)] }, ..Default::default() }),
+            mouse: Some(MouseState { battery: 77, polling: 1000, stages: DpiStages { active: 1, stages: vec![(800, 800)] }, ..Default::default() }),
             ..Default::default()
         };
         let mut to = Snapshot::default();
         Seed::decode(&Seed::encode(&from)).unwrap().apply(&mut to);
         let (k, m) = (to.kb.unwrap(), to.mouse.unwrap());
         assert_eq!((k.effect, k.color, k.brightness), (Effect::Spectrum, [1, 2, 3], 90));
-        assert_eq!((m.battery, m.polling, m.stages.stages), (77, 0x08, vec![(800, 800)]));
+        assert_eq!((m.battery, m.polling, m.stages.stages), (77, 1000, vec![(800, 800)]));
         assert!(Seed::decode("zz").is_none() && Seed::decode("").is_none());
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_read_keeps_the_last_value_or_says_it_is_unknown() {
+        let (mut unread, mut failed) = (0, Vec::new());
+        let bad = || Err::<u8, _>(anyhow!("busy"));
+        assert_eq!(keep(Ok(5), Some(9), 0, UNREAD_BRIGHTNESS, "a", &mut unread, &mut failed), 5);
+        assert_eq!(keep(bad(), Some(9), 0, UNREAD_BRIGHTNESS, "b", &mut unread, &mut failed), 9);
+        assert_eq!((unread, failed.len()), (0, 1));
+        assert_eq!(keep(bad(), None, 0, UNREAD_SLEEP, "c", &mut unread, &mut failed), 0);
+        assert_eq!(unread, UNREAD_SLEEP);
+        assert!(read_error("mouse", &failed).unwrap_err().to_string().contains("b, c"));
     }
 }
 

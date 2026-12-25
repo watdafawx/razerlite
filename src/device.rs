@@ -347,14 +347,29 @@ pub fn mouse_get_dpi(dev: &HidDevice) -> Result<(u16, u16)> {
     Ok((rd16(&r.args()[1..]), rd16(&r.args()[3..])))
 }
 
-/// HyperPolling codes.
+/// HyperPolling codes (through the dongle).
 pub const MOUSE_RATES: [(u16, u8); 7] = [(8000, 0x01), (4000, 0x02), (2000, 0x04), (1000, 0x08), (500, 0x10), (250, 0x20), (125, 0x40)];
+/// The wired Viper V3 Pro takes the classic command instead, up to 1000 Hz.
+pub const WIRED_RATES: [(u16, u8); 3] = [(1000, 1), (500, 2), (125, 8)];
 
-pub fn mouse_get_polling(dev: &HidDevice) -> Result<u8> {
-    Ok(transact(dev, cmd(2, 0x00, 0xc0), &[], None)?.args()[1])
+pub fn mouse_is_wired(dev: &HidDevice) -> bool {
+    dev.get_device_info().is_ok_and(|i| i.product_id() == MOUSE_PIDS[0])
 }
-pub fn mouse_set_polling(dev: &HidDevice, code: u8) -> Result<()> {
-    transact(dev, cmd(2, 0x00, 0x40), &[0, code], None).map(|_| ())
+
+pub fn mouse_rates(wired: bool) -> &'static [(u16, u8)] {
+    if wired { &WIRED_RATES } else { &MOUSE_RATES }
+}
+
+/// Polling rate in Hz, with whichever command this connection takes.
+pub fn mouse_get_polling(dev: &HidDevice) -> Result<u16> {
+    let wired = mouse_is_wired(dev);
+    let code = if wired { transact(dev, cmd(1, 0x00, 0x85), &[], None)?.args()[0] } else { transact(dev, cmd(2, 0x00, 0xc0), &[], None)?.args()[1] };
+    mouse_rates(wired).iter().find(|r| r.1 == code).map(|r| r.0).with_context(|| format!("unknown polling code {code:#04x}"))
+}
+pub fn mouse_set_polling(dev: &HidDevice, hz: u16) -> Result<()> {
+    let wired = mouse_is_wired(dev);
+    let code = mouse_rates(wired).iter().find(|r| r.0 == hz).map(|r| r.1).with_context(|| format!("{hz} Hz isn't available {}", if wired { "over the cable" } else { "on this mouse" }))?;
+    if wired { transact(dev, cmd(1, 0x00, 0x05), &[code], None) } else { transact(dev, cmd(2, 0x00, 0x40), &[0, code], None) }.map(|_| ())
 }
 
 /// Battery 0..=100 %, charging flag.

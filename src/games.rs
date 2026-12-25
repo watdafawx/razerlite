@@ -47,12 +47,6 @@ pub trait LiveMouse {
     fn set_polling(&mut self, hz: u16) -> Result<()>;
 }
 
-/// The wired Viper V3 Pro uses the classic polling command, up to 1000 Hz.
-fn wired(dev: &HidDevice) -> bool {
-    dev.get_device_info().is_ok_and(|i| i.product_id() == 0x00c0)
-}
-const CLASSIC_RATES: [(u16, u8); 3] = [(1000, 1), (500, 2), (125, 8)];
-
 fn live_dpi_args((x, y): (u16, u16)) -> [u8; 7] {
     let ([a, b], [c, e]) = (x.to_be_bytes(), y.to_be_bytes());
     [0, a, b, c, e, 0, 0]
@@ -74,25 +68,15 @@ impl LiveMouse for &HidDevice {
         d::mouse_set_stages(self, s)
     }
     fn polling(&self) -> Result<u16> {
-        let hz = if wired(self) {
-            let c = transact(self, cmd(1, 0x00, 0x85), &[], None)?.args()[0];
-            CLASSIC_RATES.iter().find(|r| r.1 == c).map(|r| r.0)
-        } else {
-            let c = d::mouse_get_polling(self)?;
-            d::MOUSE_RATES.iter().find(|r| r.1 == c).map(|r| r.0)
-        };
-        hz.ok_or_else(|| anyhow!("unknown polling rate"))
+        d::mouse_get_polling(self)
     }
     fn set_polling(&mut self, hz: u16) -> Result<()> {
-        if wired(self) {
-            let r = CLASSIC_RATES.iter().find(|r| r.0 <= hz).unwrap_or(&CLASSIC_RATES[2]);
-            if self.polling()? == r.0 {
-                return Ok(());
-            }
-            return transact(self, cmd(1, 0x00, 0x05), &[r.1], None).map(|_| ());
+        // A profile made for the dongle gets the fastest rate the cable allows.
+        let hz = d::mouse_rates(d::mouse_is_wired(self)).iter().find(|r| r.0 <= hz).map_or(125, |r| r.0);
+        if self.polling()? == hz {
+            return Ok(());
         }
-        let c = d::MOUSE_RATES.iter().find(|r| r.0 == hz).ok_or_else(|| anyhow!("unsupported polling rate"))?.1;
-        d::mouse_set_polling(self, c)
+        d::mouse_set_polling(self, hz)
     }
 }
 
@@ -120,14 +104,28 @@ impl Switcher {
         let base = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|s| serde_json::from_str(&s).ok());
         Self { base, file }
     }
-    fn set_base(&mut self, b: Option<Base>) {
+    /// Keep the desktop settings on disk too. Without that copy nothing may be changed.
+    fn set_base(&mut self, b: Option<Base>) -> Result<()> {
         if let Some(f) = &self.file {
-            let _ = match &b {
-                Some(b) => std::fs::write(f, serde_json::to_string(b).unwrap_or_default()),
-                None => std::fs::remove_file(f),
+            let saved = match &b {
+                Some(b) => crate::config::write_atomic(f, &serde_json::to_string(b)?),
+                // If it can't be deleted, emptying it also stops it being restored again.
+                None => match std::fs::remove_file(f) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::fs::write(f, ""),
+                    _ => Ok(()),
+                },
             };
+            if let Err(e) = saved {
+                // The tray has no window to show this in. Once is enough: the switch is retried.
+                static TOLD: std::sync::Once = std::sync::Once::new();
+                if !cfg!(test) {
+                    TOLD.call_once(|| crate::state::toast("RazerLite game profiles paused", "Couldn't save your desktop mouse settings, so they weren't changed."));
+                }
+                return Err(anyhow!("couldn't update {}: {e}", f.display()));
+            }
         }
         self.base = b;
+        Ok(())
     }
 
     /// Switch to a game's settings, or back to the desktop ones (None). Only writes what differs.
@@ -138,7 +136,7 @@ impl Switcher {
             (None, None) => return Ok(()),
             (None, Some(_)) => {
                 let b = Base { dpi: m.dpi()?, active: m.stages()?.active, polling: m.polling()? };
-                self.set_base(Some(b.clone()));
+                self.set_base(Some(b.clone()))?;
                 b
             }
         };
@@ -160,7 +158,7 @@ impl Switcher {
             m.set_dpi(dpi)?;
         }
         if target.is_none() {
-            self.set_base(None);
+            self.set_base(None)?;
         }
         Ok(())
     }
@@ -354,6 +352,17 @@ mod tests {
         s.apply(&mut m, None).unwrap();
         assert_eq!((m.dpi, m.polling), ((800, 800), 1000));
         assert!(!f.exists());
+    }
+
+    #[test]
+    fn nothing_changes_without_a_restore_file() {
+        // A directory where the file should be: it can't be written.
+        let dir = std::env::temp_dir().join(format!("razerlite-test-norestore-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("in-the-way")).unwrap();
+        let (mut m, mut s) = (fake(), Switcher::with_file(Some(dir.clone())));
+        assert!(s.apply(&mut m, Some(&game(Some(1), Some(500)))).is_err());
+        assert!(m.log.borrow().is_empty() && !s.pending(), "no writes to the mouse");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

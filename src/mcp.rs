@@ -228,8 +228,7 @@ pub fn call(api: &HidApi, name: &str, a: &Value) -> Result<Value> {
             let mv = mouse(api).and_then(|m| {
                 let s = d::mouse_get_stages(&m)?;
                 let (b, c) = d::mouse_battery(&m)?;
-                let code = d::mouse_get_polling(&m)?;
-                let hz = d::MOUSE_RATES.iter().find(|r| r.1 == code).map(|r| r.0);
+                let hz = d::mouse_get_polling(&m)?;
                 Ok(json!({"firmware":d::firmware(&m)?,"dpi":d::mouse_get_dpi(&m)?,"stages":s.stages,"active_stage":s.active,
                     "polling_hz":hz,"battery_pct":b,"charging":c,"sleep_s":d::mouse_get_sleep(&m)?,
                     "low_battery_pct":d::mouse_get_low_batt(&m)?}))
@@ -329,10 +328,9 @@ pub fn call(api: &HidApi, name: &str, a: &Value) -> Result<Value> {
         }
         "mouse_set_polling" => {
             let hz = arg_u64(a, "hz")? as u16;
-            let code = d::MOUSE_RATES.iter().find(|r| r.0 == hz).map(|r| r.1).context("unsupported rate")?;
             let m = mouse(api)?;
-            d::mouse_set_polling(&m, code)?;
-            json!({"polling_code": d::mouse_get_polling(&m)?})
+            d::mouse_set_polling(&m, hz)?;
+            json!({"polling_hz": d::mouse_get_polling(&m)?})
         }
         "mouse_set_sleep" => {
             d::mouse_set_sleep(&mouse(api)?, arg_u64(a, "seconds")? as u16)?;
