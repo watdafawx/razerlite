@@ -8,7 +8,7 @@
 Download: [latest release](https://github.com/watdafawx/razerlite/releases/latest) (Windows 10/11, x64).
 
 A small Synapse replacement for a **Razer Huntsman V2 Analog** keyboard and a **Viper V3 Pro** mouse.
-Rust + egui, one 4.9 MB exe. Runs in the tray like Synapse: **12 MB RAM, 0% CPU** in the background
+Rust + egui, one 5.4 MB exe. Runs in the tray like Synapse: **12 MB RAM, 0% CPU** in the background
 (Synapse: ~1.3 GB across 14 processes). All settings are saved to the devices' onboard memory.
 
 ## How it runs
