@@ -1,11 +1,11 @@
 //! Mouse tab: performance and power panels.
 
+use super::{centered, empty, two_panels};
+use crate::state::Job;
 use crate::ui::theme::*;
 use crate::ui::widgets::*;
 use crate::ui::{App, Sub};
-use crate::state::Job;
 use egui::{Align2, Color32, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use super::{centered, empty, two_panels};
 
 impl App {
     pub(super) fn mouse_tab(&mut self, ui: &mut Ui) {
@@ -49,7 +49,7 @@ impl App {
         let mut st = self.stages_dirty.clone().unwrap_or_else(|| m.stages.clone());
         let mut changed = false;
         two_panels(ui, |ui, ui2| {
-{
+            {
                 panel(ui, "Sensitivity", |ui| {
                     hint(ui, "The DPI button cycles these. Click a stage to edit, double-click to make it active.");
                     ui.add_space(4.0);
@@ -59,7 +59,13 @@ impl App {
                             let (r, resp) = ui.allocate_exact_size(vec2(84.0, 64.0), Sense::click());
                             let active = st.active as usize == i + 1;
                             let editing = self.stage_edit == i;
-                            ui.painter().rect(r, 8, if active { alpha(ACC, 28) } else { SURF }, Stroke::new(if editing { 2.0 } else { 1.0 }, if active || editing { ACC } else { BD }), StrokeKind::Inside);
+                            ui.painter().rect(
+                                r,
+                                8,
+                                if active { alpha(ACC, 28) } else { SURF },
+                                Stroke::new(if editing { 2.0 } else { 1.0 }, if active || editing { ACC } else { BD }),
+                                StrokeKind::Inside,
+                            );
                             ui.painter().text(r.min + vec2(10.0, 8.0), Align2::LEFT_TOP, format!("Stage {}", i + 1), font(11.0), DIM);
                             ui.painter().text(r.min + vec2(10.0, 26.0), Align2::LEFT_TOP, st.stages[i].0.to_string(), font_sb(19.0), FG);
                             ui.painter().circle_filled(pos2(r.max.x - 12.0, r.min.y + 12.0), 4.5, colors[i % 5]);
@@ -71,7 +77,9 @@ impl App {
                                 changed = true;
                             }
                         }
-                        if st.stages.len() < 5 && ui.add_sized(vec2(44.0, 64.0), egui::Button::new(RichText::new("+").size(20.0).color(DIM)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0, BD))).clicked() {
+                        if st.stages.len() < 5
+                            && ui.add_sized(vec2(44.0, 64.0), egui::Button::new(RichText::new("+").size(20.0).color(DIM)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0, BD))).clicked()
+                        {
                             let v = (st.stages.last().map(|s| s.0).unwrap_or(800) * 2).min(35000);
                             st.stages.push((v, v));
                             self.stage_edit = st.stages.len() - 1;
@@ -121,8 +129,9 @@ impl App {
                         }
                     });
                 });
-}
-{ let ui = ui2;
+            }
+            {
+                let ui = ui2;
                 panel(ui, "Polling rate", |ui| {
                     hint(ui, "4000 / 8000 Hz need the HyperPolling dongle and use more battery.");
                     let names = ["125", "250", "500", "1000", "2000", "4000", "8000"];
@@ -132,8 +141,8 @@ impl App {
                     }
                     ui.label(RichText::new("Hz").color(DIM).size(12.0));
                 });
-}
-});
+            }
+        });
         if changed {
             self.stages_dirty = Some(st);
         }
@@ -141,13 +150,14 @@ impl App {
 
     fn mouse_power(&mut self, ui: &mut Ui, m: &crate::state::MouseState) {
         two_panels(ui, |ui, ui2| {
-{
+            {
                 panel(ui, "Battery", |ui| {
                     ui.label(sb(format!("{}%", m.battery), 34.0).color(battery_color(m.battery, m.low_batt, m.charging)));
                     hint(ui, if m.charging { "Charging" } else { "On battery" });
                 });
-}
-{ let ui = ui2;
+            }
+            {
+                let ui = ui2;
                 panel(ui, "Power saving", |ui| {
                     let a = slider_row(ui, "Sleep after", &mut self.sleep_min, 1..=15, " min");
                     if a.drag_stopped() || (a.changed() && !a.dragged()) {
@@ -159,7 +169,7 @@ impl App {
                     }
                     hint(ui, "RazerLite shows a Windows notification at this level.");
                 });
-}
-});
+            }
+        });
     }
 }

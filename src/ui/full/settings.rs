@@ -1,11 +1,11 @@
 //! Settings tab.
 
+use super::{centered, setting};
+use crate::state::Job;
 use crate::ui::theme::*;
 use crate::ui::widgets::*;
 use crate::ui::{App, UiExit};
-use crate::state::Job;
 use egui::{RichText, Ui};
-use super::{centered, setting};
 
 impl App {
     pub(super) fn settings_tab(&mut self, ui: &mut Ui, ctx: &egui::Context) {

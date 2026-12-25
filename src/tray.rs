@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use windows_sys::Win32::System::Threading::{GetCurrentThreadId, INFINITE};
 use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::System::Threading::{GetCurrentThreadId, INFINITE};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -89,7 +89,13 @@ pub fn sync(s: &Snapshot) {
         }
         let tip = if tip.is_empty() { "RazerLite · no devices".to_string() } else { format!("RazerLite\n{}", tip.join("\n")) };
         let low = s.mouse.as_ref().is_some_and(|m| !m.charging && m.battery <= m.low_batt.max(5));
-        let state = if s.kb.is_none() && s.mouse.is_none() { 2 } else if low { 1 } else { 0 };
+        let state = if s.kb.is_none() && s.mouse.is_none() {
+            2
+        } else if low {
+            1
+        } else {
+            0
+        };
         if t.last.0 != tip {
             let _ = t.icon.set_tooltip(Some(&tip));
         }
@@ -166,13 +172,7 @@ pub fn run(shared: Arc<Shared>, open_first: Option<Mode>) {
     let _ = menu.append_items(&[&open, &autostart, &updates, &PredefinedMenuItem::separator(), &quit]);
     let ids = (open.id().clone(), autostart.id().clone(), quit.id().clone(), updates.id().clone());
 
-    let icon = TrayIconBuilder::new()
-        .with_icon(make_icon(0))
-        .with_tooltip("RazerLite")
-        .with_menu(Box::new(menu))
-        .with_menu_on_left_click(false)
-        .build()
-        .expect("tray icon");
+    let icon = TrayIconBuilder::new().with_icon(make_icon(0)).with_tooltip("RazerLite").with_menu(Box::new(menu)).with_menu_on_left_click(false).build().expect("tray icon");
     TRAY.with(|t| *t.borrow_mut() = Some(Tray { icon, autostart, last: (String::new(), 0) }));
 
     TrayIconEvent::set_event_handler(Some(|e: TrayIconEvent| match e {
@@ -392,7 +392,6 @@ impl Child {
     }
 }
 
-
 pub fn toggle_autostart() {
     let on = !crate::config::autostart_enabled();
     let _ = crate::config::set_autostart(on);
@@ -441,9 +440,11 @@ fn claim(signal: bool) -> bool {
         let ev = CreateEventW(std::ptr::null(), 0, 0, ev_name.as_ptr()) as usize;
         std::thread::Builder::new()
             .name("show-signal".into())
-            .spawn(move || loop {
-                if WaitForSingleObject(ev as _, INFINITE) == 0 {
-                    post(TrayMsg::Show(Mode::Full));
+            .spawn(move || {
+                loop {
+                    if WaitForSingleObject(ev as _, INFINITE) == 0 {
+                        post(TrayMsg::Show(Mode::Full));
+                    }
                 }
             })
             .ok();

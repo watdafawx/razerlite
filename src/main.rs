@@ -1,16 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
-mod devmcp;
 mod device;
+mod devmcp;
 mod keymap;
 mod lighting;
 mod mcp;
 mod proto;
 mod state;
 mod tray;
-mod update;
 mod ui;
+mod update;
 
 const USAGE: &str = "razerlite [--tray] [--popover] [--demo] [--dev-mcp] | --mcp
 

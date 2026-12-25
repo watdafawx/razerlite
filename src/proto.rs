@@ -108,16 +108,11 @@ fn transact_once(dev: &HidDevice, c: Cmd, args: &[u8], size_override: Option<u8>
     let req = build(c, args, size_override);
     let mut out = [0u8; REPORT_LEN + 1]; // report id 0 prefix
     out[1..].copy_from_slice(&req);
-    dev.send_feature_report(&out)
-        .context("send_feature_report")
-        .map_err(Attempt::Fatal)?;
+    dev.send_feature_report(&out).context("send_feature_report").map_err(Attempt::Fatal)?;
     for _ in 0..20 {
         std::thread::sleep(Duration::from_millis(3));
         let mut inb = [0u8; REPORT_LEN + 1];
-        let n = dev
-            .get_feature_report(&mut inb)
-            .context("get_feature_report")
-            .map_err(Attempt::Fatal)?;
+        let n = dev.get_feature_report(&mut inb).context("get_feature_report").map_err(Attempt::Fatal)?;
         if n < REPORT_LEN {
             return Err(Attempt::Fatal(anyhow::anyhow!("short reply ({n} bytes)")));
         }
@@ -129,19 +124,11 @@ fn transact_once(dev: &HidDevice, c: Cmd, args: &[u8], size_override: Option<u8>
         match resp.status() {
             Status::Busy | Status::New => continue,
             _ if !ours => {
-                return Err(Attempt::Retry(anyhow::anyhow!(
-                    "reply for other command {:02x}:{:02x} (is Synapse busy with the device?)",
-                    raw[6],
-                    raw[7]
-                )));
+                return Err(Attempt::Retry(anyhow::anyhow!("reply for other command {:02x}:{:02x} (is Synapse busy with the device?)", raw[6], raw[7])));
             }
             Status::Ok => return Ok(resp),
             s => {
-                return Err(Attempt::Fatal(anyhow::anyhow!(
-                    "device returned {s:?} for {:02x}:{:02x}",
-                    c.class,
-                    c.id
-                )));
+                return Err(Attempt::Fatal(anyhow::anyhow!("device returned {s:?} for {:02x}:{:02x}", c.class, c.id)));
             }
         }
     }

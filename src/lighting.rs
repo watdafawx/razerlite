@@ -352,10 +352,7 @@ fn config_mtime() -> Option<SystemTime> {
 
 /// Background thread in the tray process. Sleeps (1 s checks) while layers are off.
 pub fn spawn() {
-    std::thread::Builder::new()
-        .name("layers".into())
-        .spawn(engine)
-        .ok();
+    std::thread::Builder::new().name("layers".into()).spawn(engine).ok();
 }
 
 fn engine() {
@@ -370,10 +367,7 @@ fn engine() {
     let mut mode_sent = false;
     let mut r = Renderer::new();
     let mut synapse = SynapseCheck::default();
-    let keys: Vec<(u16, f32, f32)> = key_positions()
-        .iter()
-        .filter_map(|k| crate::keymap::default_hid(k.id).and_then(vk_for_hid).map(|vk| (vk, k.x, k.y)))
-        .collect();
+    let keys: Vec<(u16, f32, f32)> = key_positions().iter().filter_map(|k| crate::keymap::default_hid(k.id).and_then(vk_for_hid).map(|vk| (vk, k.x, k.y))).collect();
 
     loop {
         if last_check.elapsed() > Duration::from_secs(1) {

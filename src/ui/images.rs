@@ -32,10 +32,7 @@ impl Img {
         (r, s)
     }
     pub fn uv(&self) -> Rect {
-        Rect::from_min_max(
-            pos2(self.bbox.min.x / self.size.x, self.bbox.min.y / self.size.y),
-            pos2(self.bbox.max.x / self.size.x, self.bbox.max.y / self.size.y),
-        )
+        Rect::from_min_max(pos2(self.bbox.min.x / self.size.x, self.bbox.min.y / self.size.y), pos2(self.bbox.max.x / self.size.x, self.bbox.max.y / self.size.y))
     }
     pub fn paint(&self, p: &egui::Painter, r: Rect, tint: Color32) {
         p.image(self.tex.id(), r, self.uv(), tint);

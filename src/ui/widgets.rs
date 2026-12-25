@@ -11,11 +11,7 @@ pub fn chip(ui: &mut Ui, text: &str, on: bool) -> Response {
     let ts = text_size(ui, text, f.clone());
     let (r, resp) = ui.allocate_exact_size(vec2(ts.x + 20.0, 26.0), Sense::click());
     let hov = resp.hovered();
-    let (fill, stroke, col) = if on {
-        (ACC, ACC, ON_ACC)
-    } else {
-        (if hov { alpha(FG, 26) } else { alpha(FG, 14) }, alpha(FG, 24), TXT)
-    };
+    let (fill, stroke, col) = if on { (ACC, ACC, ON_ACC) } else { (if hov { alpha(FG, 26) } else { alpha(FG, 14) }, alpha(FG, 24), TXT) };
     ui.painter().rect(r, 13, fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
     ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, text, f, col);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -39,7 +35,13 @@ pub fn seg(ui: &mut Ui, items: &[&str], selected: Option<usize>, accent: bool) -
         } else if resp.hovered() {
             ui.painter().rect_filled(cr, 6, alpha(FG, 10));
         }
-        let col = if on && accent { ON_ACC } else if on { FG } else { MUT };
+        let col = if on && accent {
+            ON_ACC
+        } else if on {
+            FG
+        } else {
+            MUT
+        };
         ui.painter().text(cr.center(), egui::Align2::CENTER_CENTER, *t, if on { font_sb(13.0) } else { f.clone() }, col);
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             clicked = Some(i);
@@ -73,11 +75,7 @@ pub fn switch(ui: &mut Ui, on: &mut bool) -> Response {
 }
 
 pub fn primary(ui: &mut Ui, text: &str, enabled: bool) -> Response {
-    let b = egui::Button::new(sb(text, 13.5).color(if enabled { ON_ACC } else { DIM }))
-        .fill(if enabled { ACC } else { SURF })
-        .stroke(Stroke::NONE)
-        .corner_radius(6)
-        .min_size(vec2(0.0, 32.0));
+    let b = egui::Button::new(sb(text, 13.5).color(if enabled { ON_ACC } else { DIM })).fill(if enabled { ACC } else { SURF }).stroke(Stroke::NONE).corner_radius(6).min_size(vec2(0.0, 32.0));
     ui.add_enabled(enabled, b).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

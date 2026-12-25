@@ -163,11 +163,7 @@ fn forward(body: &str, port: u16) -> Result<Value, String> {
     }
     let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).map_err(|e| format!("window not reachable: {e}"))?;
     s.set_read_timeout(Some(Duration::from_secs(10))).ok();
-    let req = format!(
-        "POST /mcp HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        body.len(),
-        body
-    );
+    let req = format!("POST /mcp HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
     s.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
     let mut out = String::new();
     s.read_to_string(&mut out).map_err(|e| e.to_string())?;
@@ -192,13 +188,15 @@ fn window_tools() -> Vec<Value> {
         t("open", "Open a window: mode popover or full.", json!({"mode":{"type":"string","enum":["popover","full"]}})),
         t("close", "Close the open window (back to tray).", json!({})),
         t("ui_state", "Window state: mode, tab, sub-tab, selected keys, size.", json!({})),
-        t("navigate", "Switch tab (mouse/keyboard/macros/settings) and sub-tab (customize/actuation/lighting/performance/power).",
-          json!({"tab":{"type":"string"},"sub":{"type":"string"}})),
+        t("navigate", "Switch tab (mouse/keyboard/macros/settings) and sub-tab (customize/actuation/lighting/performance/power).", json!({"tab":{"type":"string"},"sub":{"type":"string"}})),
         t("screenshot", "PNG of the open window (also saved to %TEMP%\\razerlite-shot.png). Coordinates = logical points.", json!({})),
         t("click", "Left click at x,y (logical points).", xy.clone()),
         t("hover", "Move the pointer to x,y.", xy),
-        t("drag", "Drag from x1,y1 to x2,y2 (alt=true removes keys on the keyboard).",
-          json!({"x1":{"type":"number"},"y1":{"type":"number"},"x2":{"type":"number"},"y2":{"type":"number"},"alt":{"type":"boolean"}})),
+        t(
+            "drag",
+            "Drag from x1,y1 to x2,y2 (alt=true removes keys on the keyboard).",
+            json!({"x1":{"type":"number"},"y1":{"type":"number"},"x2":{"type":"number"},"y2":{"type":"number"},"alt":{"type":"boolean"}}),
+        ),
         t("key", "Press and release a key by egui name (e.g. Escape, Enter, A).", json!({"key":{"type":"string"}})),
         t("type", "Type text into the focused field.", json!({"text":{"type":"string"}})),
         t("scroll", "Scroll at x,y; dy positive = down.", json!({"x":{"type":"number"},"y":{"type":"number"},"dy":{"type":"number"}})),
@@ -268,13 +266,7 @@ fn call(name: &str, a: &Value) -> Value {
             let dy = a["dy"].as_f64().unwrap_or(100.0) as f32;
             input(vec![
                 vec![Event::PointerMoved(p)],
-                vec![Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    delta: vec2(0.0, -dy),
-                    phase: egui::TouchPhase::Move,
-                    source: egui::MouseWheelSource::Wheel,
-                    modifiers: Modifiers::NONE,
-                }],
+                vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -dy), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE }],
             ])
         }
         _ => {

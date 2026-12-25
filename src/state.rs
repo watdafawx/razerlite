@@ -114,11 +114,8 @@ impl Shared {
 /// `light` = tray process: no per-key reads, owns low-battery toasts.
 pub fn spawn(demo: bool, light: bool) -> Arc<Shared> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let shared = Arc::new(Shared {
-        snap: Mutex::new(Snapshot { demo, busy: true, status: "Reading devices…".into(), ..Default::default() }),
-        jobs: Mutex::new(tx.clone()),
-        wakers: Mutex::new(Vec::new()),
-    });
+    let shared =
+        Arc::new(Shared { snap: Mutex::new(Snapshot { demo, busy: true, status: "Reading devices…".into(), ..Default::default() }), jobs: Mutex::new(tx.clone()), wakers: Mutex::new(Vec::new()) });
     let s2 = shared.clone();
     std::thread::Builder::new()
         .name("razer-io".into())
@@ -441,17 +438,7 @@ impl Io {
 
 /// Fake devices for UI work and screenshots (`--demo`). No HID access at all.
 fn demo_loop(shared: Arc<Shared>, rx: Receiver<Job>) {
-    let mut kb = KbState {
-        fw: "1.6".into(),
-        profile: 1,
-        debounce: [0, 0, 4, 0],
-        polling: 1,
-        brightness: 220,
-        effect: Effect::Static,
-        color: [68, 214, 44],
-        keys_loaded: true,
-        ..Default::default()
-    };
+    let mut kb = KbState { fw: "1.6".into(), profile: 1, debounce: [0, 0, 4, 0], polling: 1, brightness: 220, effect: Effect::Static, color: [68, 214, 44], keys_loaded: true, ..Default::default() };
     for k in keymap::all_ids() {
         let v = if keymap::WASD.contains(&k) { (d::mm_to_byte(1.5), d::mm_to_byte(1.3)) } else { (d::mm_to_byte(2.0), d::mm_to_byte(1.6)) };
         kb.thresholds.insert(k, v);
@@ -581,8 +568,5 @@ mod level_tests {
 }
 
 pub fn toast(title: &str, body: &str) {
-    let _ = tauri_winrt_notification::Toast::new(tauri_winrt_notification::Toast::POWERSHELL_APP_ID)
-        .title(title)
-        .text1(body)
-        .show();
+    let _ = tauri_winrt_notification::Toast::new(tauri_winrt_notification::Toast::POWERSHELL_APP_ID).title(title).text1(body).show();
 }

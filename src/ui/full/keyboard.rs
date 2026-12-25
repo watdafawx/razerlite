@@ -1,14 +1,14 @@
 //! Keyboard tab: stage, key actuation, remapping, lighting and layers.
 
-use crate::ui::theme::*;
-use crate::ui::widgets::*;
-use crate::ui::{App, Sub, art, images};
+use super::{centered_row, empty, list_row, setting, two_panels};
 use crate::device::{self as d, Effect, KeyFn};
 use crate::keymap;
 use crate::state::Job;
-use std::collections::HashSet;
+use crate::ui::theme::*;
+use crate::ui::widgets::*;
+use crate::ui::{App, Sub, art, images};
 use egui::{Align2, Color32, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use super::{centered_row, empty, list_row, setting, two_panels};
+use std::collections::HashSet;
 
 pub struct KeyDrag {
     origin: Pos2,
@@ -330,9 +330,7 @@ impl App {
     fn remap_target(&self) -> Option<KeyFn> {
         Some(match self.remap_kind {
             RemapKind::Default => return None,
-            RemapKind::Keyboard if self.remap_turbo => {
-                KeyFn::Turbo { hid: self.remap_hid, mods: self.remap_mods, interval_ms: 1000 / self.remap_rate.max(1) as u16 }
-            }
+            RemapKind::Keyboard if self.remap_turbo => KeyFn::Turbo { hid: self.remap_hid, mods: self.remap_mods, interval_ms: 1000 / self.remap_rate.max(1) as u16 },
             RemapKind::Keyboard => KeyFn::Key { hid: self.remap_hid, mods: self.remap_mods },
             RemapKind::Mouse if self.remap_mouse == 0 => KeyFn::DoubleClick,
             RemapKind::Mouse => KeyFn::Mouse(self.remap_mouse),
@@ -353,7 +351,7 @@ impl App {
     fn kb_actuation(&mut self, ui: &mut Ui, kb: &crate::state::KbState) {
         let loaded = kb.keys_loaded;
         two_panels(ui, |ui, ui2| {
-{
+            {
                 panel(ui, "Actuation", |ui| {
                     hint(ui, "Where a key presses and releases. A bigger gap stops double typing.");
                     ui.add_space(6.0);
@@ -392,8 +390,9 @@ impl App {
                         }
                     });
                 });
-}
-{ let ui = ui2;
+            }
+            {
+                let ui = ui2;
                 panel(ui, "Presets", |ui| {
                     hint(ui, "One click. Writes to the keyboard.");
                     ui.add_space(4.0);
@@ -416,11 +415,11 @@ impl App {
                     ui.add_space(6.0);
                     ui.label(RichText::new("Rapid Trigger and Snap Tap run inside Synapse's software on this keyboard, so they aren't available here.").color(DIM).size(12.0));
                 });
-}
-});
+            }
+        });
         ui.add_space(14.0);
         two_panels(ui, |ui, ui2| {
-{
+            {
                 panel(ui, "Polling rate", |ui| {
                     hint(ui, "How often the keyboard reports to the PC.");
                     let cur = [1u8, 2, 8].iter().position(|&c| c == kb.polling);
@@ -428,8 +427,9 @@ impl App {
                         self.send(Job::KbPolling([1, 2, 8][i]));
                     }
                 });
-}
-{ let ui = ui2;
+            }
+            {
+                let ui = ui2;
                 panel(ui, "Debounce", |ui| {
                     hint(ui, "3–5 ms release debounce stops chatter.");
                     let a = slider_row(ui, "Press", &mut self.debounce[0], 0..=20, " ms");
@@ -438,8 +438,8 @@ impl App {
                         self.send(Job::KbDebounce(self.debounce));
                     }
                 });
-}
-});
+            }
+        });
     }
 
     /// Vertical 1.5 (top) .. 3.6 mm (bottom) track with press (green) and release (blue) thumbs.
@@ -629,7 +629,7 @@ impl App {
 
     fn kb_lighting(&mut self, ui: &mut Ui, kb: &crate::state::KbState) {
         two_panels(ui, |ui, ui2| {
-{
+            {
                 panel(ui, "Effect", |ui| {
                     hint(ui, "Runs on the keyboard itself.");
                     ui.add_space(4.0);
@@ -647,8 +647,9 @@ impl App {
                         }
                     }
                 });
-}
-{ let ui = ui2;
+            }
+            {
+                let ui = ui2;
                 panel(ui, "Color & brightness", |ui| {
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
@@ -687,8 +688,8 @@ impl App {
                         });
                     }
                 });
-}
-});
+            }
+        });
         ui.add_space(12.0);
         self.kb_layers(ui, kb);
     }
@@ -696,7 +697,10 @@ impl App {
     fn kb_layers(&mut self, ui: &mut Ui, kb: &crate::state::KbState) {
         use crate::lighting::{Kind, Layer};
         panel(ui, "Layers", |ui| {
-            hint(ui, "Stack effects, e.g. Ripple on top of Spectrum. Drawn by RazerLite's tray app and sent to the keyboard live, so the tray app must be running and Synapse closed. Picking an effect above turns layers off.");
+            hint(
+                ui,
+                "Stack effects, e.g. Ripple on top of Spectrum. Drawn by RazerLite's tray app and sent to the keyboard live, so the tray app must be running and Synapse closed. Picking an effect above turns layers off.",
+            );
             ui.add_space(6.0);
             let mut changed = false;
             let was_on = self.cfg.layers_on;
@@ -787,8 +791,7 @@ pub enum RemapKind {
 }
 
 impl RemapKind {
-    const ALL: [RemapKind; 8] =
-        [RemapKind::Default, RemapKind::Keyboard, RemapKind::Mouse, RemapKind::Media, RemapKind::Windows, RemapKind::Power, RemapKind::Hypershift, RemapKind::Disable];
+    const ALL: [RemapKind; 8] = [RemapKind::Default, RemapKind::Keyboard, RemapKind::Mouse, RemapKind::Media, RemapKind::Windows, RemapKind::Power, RemapKind::Hypershift, RemapKind::Disable];
     fn name(self) -> &'static str {
         match self {
             RemapKind::Default => "Default",

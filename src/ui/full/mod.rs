@@ -174,7 +174,13 @@ impl App {
             if on {
                 p.rect_filled(pr, 14, ACC);
             }
-            let col = if on { ON_ACC } else if resp.hovered() { FG } else { Color32::from_rgb(0xb8, 0xbc, 0xc2) };
+            let col = if on {
+                ON_ACC
+            } else if resp.hovered() {
+                FG
+            } else {
+                Color32::from_rgb(0xb8, 0xbc, 0xc2)
+            };
             p.text(pr.center(), Align2::CENTER_CENTER, *t, if on { font_sb(11.5) } else { font(11.5) }, col);
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 if self.tab == Tab::Keyboard {
@@ -193,11 +199,7 @@ impl App {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.label(sb("Synapse is running.", 13.0).color(WARN));
-                ui.label(
-                    RichText::new("It handles your keys and keeps the keyboard busy. Quit it from its tray icon, not Task Manager.")
-                        .color(Color32::from_rgb(0xf5, 0xd3, 0x6b))
-                        .size(13.0),
-                );
+                ui.label(RichText::new("It handles your keys and keeps the keyboard busy. Quit it from its tray icon, not Task Manager.").color(Color32::from_rgb(0xf5, 0xd3, 0x6b)).size(13.0));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if secondary(ui, if self.show_synapse_help { "Hide" } else { "How to" }, true).clicked() {
                         self.show_synapse_help = !self.show_synapse_help;
@@ -286,7 +288,13 @@ fn two_panels(ui: &mut Ui, add: impl FnOnce(&mut Ui, &mut Ui)) {
 
 fn list_row(ui: &mut Ui, title: &str, desc: &str, on: bool) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
-    let fill = if on { alpha(ACC, 30) } else if resp.hovered() { Color32::from_rgb(0x2c, 0x2e, 0x33) } else { SURF };
+    let fill = if on {
+        alpha(ACC, 30)
+    } else if resp.hovered() {
+        Color32::from_rgb(0x2c, 0x2e, 0x33)
+    } else {
+        SURF
+    };
     ui.painter().rect(r, 5, fill, if on { Stroke::new(1.0, alpha(ACC, 110)) } else { Stroke::NONE }, StrokeKind::Inside);
     ui.painter().text(pos2(r.min.x + 12.0, r.center().y), Align2::LEFT_CENTER, title, if on { font_sb(13.5) } else { font(13.5) }, FG);
     ui.painter().text(pos2(r.max.x - 12.0, r.center().y), Align2::RIGHT_CENTER, desc, font(12.0), MUT);
