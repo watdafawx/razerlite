@@ -22,7 +22,7 @@ jobs:
           $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} doesn't match Cargo.toml version $v" }
       - name: Build
-        run: cargo build --release
+        run: cargo build --release --locked
       - name: Package
         shell: pwsh
         run: |
