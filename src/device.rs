@@ -216,7 +216,7 @@ pub fn kb_set_brightness(dev: &HidDevice, v: u8) -> Result<()> {
     transact(dev, cmd(3, 0x0f, 0x04), &[1, 0, v], None).map(|_| ())
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Effect {
     Off,
     #[default]
@@ -304,7 +304,7 @@ pub fn kb_get_effect(dev: &HidDevice) -> Result<(Effect, [u8; 3], u8)> {
 
 // ---------------------------------------------------------------- mouse
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct DpiStages {
     pub active: u8,
     /// (x, y) per stage, 1..=5 stages

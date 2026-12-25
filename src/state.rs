@@ -109,6 +109,48 @@ pub struct Snapshot {
     pub demo: bool,
 }
 
+/// The device values the popover shows. The tray passes them to a new popover (as `--seed`) so it
+/// draws filled in on its first frame; its own reads then replace them.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Seed {
+    kb: Option<(Effect, [u8; 3], u8)>,
+    mouse: Option<SeedMouse>,
+    synapse: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SeedMouse {
+    stages: DpiStages,
+    dpi: (u16, u16),
+    polling: u8,
+    battery: u8,
+    charging: bool,
+    low_batt: u8,
+}
+
+impl Seed {
+    /// Hex, so it survives a command line without quoting.
+    pub fn encode(s: &Snapshot) -> String {
+        let seed = Seed {
+            kb: s.kb.as_ref().map(|k| (k.effect, k.color, k.brightness)),
+            mouse: s.mouse.as_ref().map(|m| SeedMouse { stages: m.stages.clone(), dpi: m.dpi, polling: m.polling, battery: m.battery, charging: m.charging, low_batt: m.low_batt }),
+            synapse: s.synapse_running,
+        };
+        serde_json::to_vec(&seed).unwrap_or_default().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    pub fn decode(hex: &str) -> Option<Seed> {
+        let bytes: Option<Vec<u8>> = (0..hex.len()).step_by(2).map(|i| hex.get(i..i + 2).and_then(|b| u8::from_str_radix(b, 16).ok())).collect();
+        serde_json::from_slice(&bytes?).ok()
+    }
+
+    fn apply(self, s: &mut Snapshot) {
+        s.kb = self.kb.map(|(effect, color, brightness)| KbState { effect, color, brightness, ..Default::default() });
+        s.mouse = self.mouse.map(|m| MouseState { stages: m.stages, dpi: m.dpi, polling: m.polling, battery: m.battery, charging: m.charging, low_batt: m.low_batt, ..Default::default() });
+        s.synapse_running = self.synapse;
+    }
+}
+
 type Waker = Arc<dyn Fn() + Send + Sync>;
 
 pub struct Shared {
@@ -173,13 +215,17 @@ impl Shared {
 }
 
 pub fn spawn(demo: bool, role: Role) -> Arc<Shared> {
+    spawn_seeded(demo, role, None)
+}
+
+/// `spawn`, starting from values another process already read.
+pub fn spawn_seeded(demo: bool, role: Role, seed: Option<Seed>) -> Arc<Shared> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let shared = Arc::new(Shared {
-        snap: Mutex::new(Snapshot { demo, busy: true, status: "Reading devices…".into(), ..Default::default() }),
-        jobs: Mutex::new(tx.clone()),
-        wakers: Mutex::new(Vec::new()),
-        closing: AtomicBool::new(false),
-    });
+    let mut snap = Snapshot { demo, busy: true, status: "Reading devices…".into(), ..Default::default() };
+    if let Some(seed) = seed {
+        seed.apply(&mut snap);
+    }
+    let shared = Arc::new(Shared { snap: Mutex::new(snap), jobs: Mutex::new(tx.clone()), wakers: Mutex::new(Vec::new()), closing: AtomicBool::new(false) });
     let s2 = shared.clone();
     std::thread::Builder::new()
         .name("razer-io".into())
@@ -788,6 +834,26 @@ fn level_alerts(b: u8, charging: bool, levels: &[u8], alerted: &[u8]) -> (Option
 
 pub fn toast(title: &str, body: &str) {
     let _ = tauri_winrt_notification::Toast::new(tauri_winrt_notification::Toast::POWERSHELL_APP_ID).title(title).text1(body).show();
+}
+
+#[cfg(test)]
+mod seed_tests {
+    use super::*;
+
+    #[test]
+    fn a_popover_starts_with_the_trays_values() {
+        let from = Snapshot {
+            kb: Some(KbState { effect: Effect::Spectrum, color: [1, 2, 3], brightness: 90, ..Default::default() }),
+            mouse: Some(MouseState { battery: 77, polling: 0x08, stages: DpiStages { active: 1, stages: vec![(800, 800)] }, ..Default::default() }),
+            ..Default::default()
+        };
+        let mut to = Snapshot::default();
+        Seed::decode(&Seed::encode(&from)).unwrap().apply(&mut to);
+        let (k, m) = (to.kb.unwrap(), to.mouse.unwrap());
+        assert_eq!((k.effect, k.color, k.brightness), (Effect::Spectrum, [1, 2, 3], 90));
+        assert_eq!((m.battery, m.polling, m.stages.stages), (77, 0x08, vec![(800, 800)]));
+        assert!(Seed::decode("zz").is_none() && Seed::decode("").is_none());
+    }
 }
 
 #[cfg(test)]

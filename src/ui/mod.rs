@@ -49,7 +49,7 @@ pub enum Sub {
 }
 
 pub const POP_W: f32 = 372.0;
-pub const POP_H: f32 = 478.0;
+pub const POP_H: f32 = 460.0;
 
 pub fn run(shared: Arc<Shared>, mode: Mode, start_tab: Option<Tab>) -> UiExit {
     let exit = Arc::new(std::sync::Mutex::new(UiExit::Closed));
@@ -226,13 +226,29 @@ impl App {
         }
     }
 
-    /// Set the sliders from a device when it first appears: the window opens before anything is read.
+    /// Keep the sliders on the device's values: they change when a device first appears, and when a
+    /// read differs from what the window started with.
     fn load_controls(&mut self, new: &Snapshot) {
-        if let (None, Some(k)) = (&self.snap.kb, &new.kb) {
-            (self.light_color, self.bright, self.debounce) = (k.color, k.brightness, k.debounce);
+        if let Some(k) = &new.kb {
+            let old = self.snap.kb.as_ref();
+            if old.is_none_or(|o| o.color != k.color) {
+                self.light_color = k.color;
+            }
+            if old.is_none_or(|o| o.brightness != k.brightness) {
+                self.bright = k.brightness;
+            }
+            if old.is_none_or(|o| o.debounce != k.debounce) {
+                self.debounce = k.debounce;
+            }
         }
-        if let (None, Some(m)) = (&self.snap.mouse, &new.mouse) {
-            (self.sleep_min, self.low_batt) = ((m.sleep / 60).max(1), m.low_batt);
+        if let Some(m) = &new.mouse {
+            let old = self.snap.mouse.as_ref();
+            if old.is_none_or(|o| o.sleep != m.sleep) {
+                self.sleep_min = (m.sleep / 60).max(1);
+            }
+            if old.is_none_or(|o| o.low_batt != m.low_batt) {
+                self.low_batt = m.low_batt;
+            }
         }
     }
 
@@ -409,6 +425,9 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.frame == 1 {
+            tray::dlog(format!("{:?} first frame", self.mode));
+        }
         match self.mode {
             Mode::Popover => self.popover(ui),
             Mode::Full => self.full(ui),

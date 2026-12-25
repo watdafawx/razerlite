@@ -42,7 +42,7 @@ pub fn dlog(msg: impl AsRef<str>) {
     }
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("razerlite.log")) {
-        let _ = writeln!(f, "[{}] {}", std::process::id(), msg.as_ref());
+        let _ = writeln!(f, "[{} @{}] {}", std::process::id(), std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis()), msg.as_ref());
     }
 }
 
@@ -198,7 +198,6 @@ pub fn run(shared: Arc<Shared>, open_first: Option<Mode>) {
 
     let dbl = Duration::from_millis(unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() } as u64);
     let mut next = open_first;
-    let mut pending_click: Option<Instant> = None;
     let mut ignore_clicks_until = Instant::now();
     let mut child: Option<Child> = None;
 
@@ -213,17 +212,16 @@ pub fn run(shared: Arc<Shared>, open_first: Option<Mode>) {
                 Some(c) => c.request_close(),
                 None => {
                     crate::background::window_opening();
-                    child = Child::spawn(mode);
+                    let seed = (mode == Mode::Popover).then(|| crate::state::Seed::encode(&shared.get()));
+                    child = Child::spawn(mode, seed);
                     next = None;
                 }
             }
         }
         sync(&shared.get());
 
-        // Wait for a message, the window process to close or exit, or a pending single click to become a popover.
-        let click_in = pending_click.map(|t| dbl.saturating_sub(t.elapsed()));
-        let grace_in = child.as_ref().and_then(Child::grace_left);
-        let timeout = [click_in, grace_in].into_iter().flatten().min().map_or(INFINITE, |d| d.as_millis() as u32);
+        // Wait for a message, or for the window process to close or exit.
+        let timeout = child.as_ref().and_then(Child::grace_left).map_or(INFINITE, |d| d.as_millis() as u32);
         let mut handles: Vec<HANDLE> = Vec::new();
         if let Some(c) = &child {
             handles.push(c.handle);
@@ -278,15 +276,21 @@ pub fn run(shared: Arc<Shared>, open_first: Option<Mode>) {
 
         for ev in take_events() {
             dlog(format!("event {ev:?}"));
-            let open_mode = child.as_ref().map(|c| c.mode);
             match ev {
+                // Act at once: waiting out the double-click time made the popover feel slow. A double
+                // click replaces the popover with the full window.
                 TrayMsg::Click => {
-                    if Instant::now() > ignore_clicks_until {
-                        pending_click = Some(Instant::now());
+                    if Instant::now() > ignore_clicks_until && next.is_none() {
+                        match &mut child {
+                            Some(c) if c.closing() => next = Some(Mode::Popover),
+                            // A click while the popover is open closes it (it usually closed itself on focus loss).
+                            Some(c) if c.mode == Mode::Popover => c.request_close(),
+                            Some(c) => c.focus(),
+                            None => next = Some(Mode::Popover),
+                        }
                     }
                 }
                 TrayMsg::Double => {
-                    pending_click = None;
                     ignore_clicks_until = Instant::now() + dbl;
                     next = Some(Mode::Full);
                 }
@@ -306,19 +310,6 @@ pub fn run(shared: Arc<Shared>, open_first: Option<Mode>) {
                             crate::state::toast("RazerLite update available", &format!("{} is out. Turn on auto-update in Settings, or download it from GitHub.", u.version));
                         }
                     }
-                }
-            }
-            let _ = open_mode;
-        }
-        if pending_click.is_some_and(|t| t.elapsed() >= dbl) {
-            pending_click = None;
-            if next.is_none() {
-                match &mut child {
-                    Some(c) if c.closing() => next = Some(Mode::Popover),
-                    // A click while the popover is open closes it (it usually closed itself on focus loss).
-                    Some(c) if c.mode == Mode::Popover => c.request_close(),
-                    Some(c) => c.focus(),
-                    None => next = Some(Mode::Popover),
                 }
             }
         }
@@ -364,11 +355,14 @@ struct Child {
 }
 
 impl Child {
-    fn spawn(mode: Mode) -> Option<Child> {
+    fn spawn(mode: Mode, seed: Option<String>) -> Option<Child> {
         use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
         let exe = std::env::current_exe().ok()?;
         let mut args = vec!["--window".to_string(), if mode == Mode::Full { "full" } else { "popover" }.to_string()];
         args.extend(CHILD_ARGS.lock().unwrap().iter().cloned());
+        if let Some(s) = seed {
+            args.extend(["--seed".to_string(), s]);
+        }
         if let Some(t) = NEXT_TAB.lock().unwrap().take() {
             args.extend(["--tab".to_string(), t.to_string()]);
         }

@@ -63,7 +63,8 @@ fn main() {
         }
         tray::watch_close_request();
         let role = if mode == ui::Mode::Popover { state::Role::Popover } else { state::Role::Full };
-        let shared = state::spawn(demo, role);
+        let seed = val("--seed").and_then(|s| state::Seed::decode(&s));
+        let shared = state::spawn_seeded(demo, role, seed);
         let code = match ui::run(shared.clone(), mode, tab) {
             ui::UiExit::Closed => tray::EXIT_CLOSED,
             ui::UiExit::Open(ui::Mode::Full) => tray::EXIT_OPEN_FULL,

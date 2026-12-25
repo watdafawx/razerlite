@@ -5,7 +5,7 @@ fn text_size(ui: &Ui, t: &str, f: egui::FontId) -> egui::Vec2 {
     ui.fonts_mut(|fo| fo.layout_no_wrap(t.to_string(), f, FG).size())
 }
 
-/// Rounded chip (popover quick controls).
+/// Rounded chip (one-of-many choices).
 pub fn chip(ui: &mut Ui, text: &str, on: bool) -> Response {
     let f = if on { font_sb(12.5) } else { font(12.5) };
     let ts = text_size(ui, text, f.clone());
@@ -19,16 +19,27 @@ pub fn chip(ui: &mut Ui, text: &str, on: bool) -> Response {
 
 /// Segmented control. Returns the clicked index.
 pub fn seg(ui: &mut Ui, items: &[&str], selected: Option<usize>, accent: bool) -> Option<usize> {
+    let widths: Vec<f32> = items.iter().map(|t| text_size(ui, t, font(13.0)).x + 24.0).collect();
+    segments(ui, items, &widths, 32.0, selected, accent)
+}
+
+/// Segmented control with equal segments filling `width` (popover rows, so they line up).
+pub fn seg_fill(ui: &mut Ui, items: &[&str], selected: Option<usize>, width: f32) -> Option<usize> {
+    let widths = vec![(width - 4.0) / items.len().max(1) as f32; items.len()];
+    segments(ui, items, &widths, 28.0, selected, true)
+}
+
+fn segments(ui: &mut Ui, items: &[&str], widths: &[f32], height: f32, selected: Option<usize>, accent: bool) -> Option<usize> {
     let mut clicked = None;
     let f = font(13.0);
-    let widths: Vec<f32> = items.iter().map(|t| text_size(ui, t, f.clone()).x + 24.0).collect();
     let total: f32 = widths.iter().sum::<f32>() + 4.0;
-    let (r, _) = ui.allocate_exact_size(vec2(total, 32.0), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(total, height), Sense::hover());
     ui.painter().rect(r, 7, SURF, Stroke::new(1.0, BD), StrokeKind::Inside);
     let mut x = r.min.x + 2.0;
     for (i, t) in items.iter().enumerate() {
-        let cr = egui::Rect::from_min_size(egui::pos2(x, r.min.y + 2.0), vec2(widths[i], 28.0));
-        let resp = ui.interact(cr, ui.scope_id().with(("seg", t, i)), Sense::click());
+        let cr = egui::Rect::from_min_size(egui::pos2(x, r.min.y + 2.0), vec2(widths[i], height - 4.0));
+        // The rect tells apart two controls with the same labels.
+        let resp = ui.interact(cr, ui.scope_id().with(("seg", t, i, r.min.y as i32)), Sense::click());
         let on = selected == Some(i);
         if on {
             ui.painter().rect_filled(cr, 6, if accent { ACC } else { RAISED });
