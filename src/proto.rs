@@ -7,8 +7,11 @@
 
 use anyhow::{Context, Result};
 use hidapi::HidDevice;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
+use windows_sys::Win32::Foundation::{HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0};
+use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 
 pub const REPORT_LEN: usize = 90;
 
@@ -26,8 +29,40 @@ pub const fn cmd(size: u8, class: u8, id: u8) -> Cmd {
 static TXN: AtomicU8 = AtomicU8::new(0);
 
 fn next_txn() -> u8 {
-    // Synapse cycles 0..=31.
-    TXN.fetch_add(1, Ordering::Relaxed) % 32
+    // Synapse cycles 0..=31. Each process starts elsewhere (pids are multiples of 4), so one
+    // can't mistake a reply left over from another for its own.
+    TXN.fetch_add(1, Ordering::Relaxed).wrapping_add((std::process::id() / 4) as u8) % 32
+}
+
+/// Longer than any healthy transaction. Past it we go ahead unlocked: the reply checks still apply.
+const LOCK_WAIT: Duration = Duration::from_secs(1);
+
+/// A named mutex, as a plain integer so it can sit in a static.
+fn named_mutex(name: &str) -> usize {
+    let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) as usize }
+}
+
+/// Held for one transaction. Must be dropped on the thread that took it.
+struct BusGuard(HANDLE);
+
+impl Drop for BusGuard {
+    fn drop(&mut self) {
+        unsafe { ReleaseMutex(self.0) };
+    }
+}
+
+fn lock(mutex: usize, timeout: Duration) -> Option<BusGuard> {
+    let h = mutex as HANDLE;
+    // Abandoned (the owner exited mid-transaction) still makes us the owner.
+    matches!(unsafe { WaitForSingleObject(h, timeout.as_millis() as u32) }, WAIT_OBJECT_0 | WAIT_ABANDONED).then(|| BusGuard(h))
+}
+
+/// One transaction at a time across every thread and RazerLite process (tray, window, lighting
+/// stream, --mcp): a device has a single reply buffer.
+fn lock_bus() -> Option<BusGuard> {
+    static BUS: OnceLock<usize> = OnceLock::new();
+    lock(*BUS.get_or_init(|| named_mutex("Local\\RazerLite.Hid")), LOCK_WAIT)
 }
 
 pub fn build(c: Cmd, args: &[u8], size_override: Option<u8>) -> [u8; REPORT_LEN] {
@@ -105,6 +140,8 @@ enum Attempt {
 }
 
 fn transact_once(dev: &HidDevice, c: Cmd, args: &[u8], size_override: Option<u8>) -> Result<Response, Attempt> {
+    // Released on return, so never held across a retry back-off.
+    let _bus = lock_bus();
     let req = build(c, args, size_override);
     let mut out = [0u8; REPORT_LEN + 1]; // report id 0 prefix
     out[1..].copy_from_slice(&req);
@@ -148,6 +185,17 @@ mod tests {
         let xor = r[2..88].iter().fold(0u8, |a, b| a ^ b);
         assert_eq!(r[88], xor);
         assert!(r[1] < 32, "transaction id cycles 0..=31");
+    }
+
+    #[test]
+    fn mutex_excludes_and_survives_an_abandoned_owner() {
+        let m = named_mutex(&format!("Local\\RazerLite.Test.{}", std::process::id()));
+        let held = lock(m, Duration::ZERO).expect("free mutex");
+        assert!(std::thread::spawn(move || lock(m, Duration::ZERO).is_none()).join().unwrap(), "second thread got in");
+        drop(held);
+        // A thread that ends while owning it leaves it abandoned, like a killed process.
+        std::thread::spawn(move || std::mem::forget(lock(m, Duration::from_secs(1)).expect("free again"))).join().unwrap();
+        assert!(lock(m, Duration::from_secs(1)).is_some());
     }
 
     #[test]
