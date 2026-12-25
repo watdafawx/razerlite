@@ -98,7 +98,7 @@ pub fn tools() -> Vec<Value> {
                    "release_mm":{"type":"number"},"default":{"type":"boolean"}}),
             &["keys"],
         ),
-        tool("kb_set_debounce", "Keyboard debounce in ms.", json!({"press_ms":{"type":"integer"},"release_ms":{"type":"integer"}}), &["press_ms","release_ms"]),
+        tool("kb_set_debounce", "Keyboard debounce in ms.", json!({"press_ms":{"type":"integer"},"release_ms":{"type":"integer"}}), &["press_ms", "release_ms"]),
         tool("kb_set_polling", "Keyboard polling rate.", json!({"hz":{"type":"integer","enum":[1000,500,125]}}), &["hz"]),
         tool("kb_set_brightness", "Keyboard brightness 0-255.", json!({"value":{"type":"integer"}}), &["value"]),
         tool(
@@ -114,7 +114,7 @@ pub fn tools() -> Vec<Value> {
             "Set mouse DPI stages (1-5) and the active stage (1-based).",
             json!({"stages":{"type":"array","items":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2}},
                    "active":{"type":"integer"}}),
-            &["stages","active"],
+            &["stages", "active"],
         ),
         tool("mouse_set_polling", "Mouse polling rate.", json!({"hz":{"type":"integer","enum":[8000,4000,2000,1000,500,250,125]}}), &["hz"]),
         tool("mouse_set_sleep", "Mouse sleep timeout in seconds (min 60).", json!({"seconds":{"type":"integer"}}), &["seconds"]),
@@ -125,7 +125,7 @@ pub fn tools() -> Vec<Value> {
              Writes need allow_write=true. Class 0xFE (analog calibration) and class 0x00 ids 0x0a-0x0c (bootloader/reset) are blocked.",
             json!({"device":device,"class":{"type":"integer"},"id":{"type":"integer"},"size":{"type":"integer","description":"data size byte (default 80)"},
                    "args":{"type":"array","items":{"type":"integer"}},"allow_write":{"type":"boolean"}}),
-            &["device","class","id"],
+            &["device", "class", "id"],
         ),
     ]
 }
@@ -134,10 +134,7 @@ fn kb(api: &HidApi) -> Result<HidDevice> {
     d::open(api, d::KB_PID, d::KB_IFACE)
 }
 fn mouse(api: &HidApi) -> Result<HidDevice> {
-    d::MOUSE_PIDS
-        .iter()
-        .find_map(|&p| d::open(api, p, d::MOUSE_IFACE).ok())
-        .ok_or_else(|| anyhow!("mouse not connected"))
+    d::MOUSE_PIDS.iter().find_map(|&p| d::open(api, p, d::MOUSE_IFACE).ok()).ok_or_else(|| anyhow!("mouse not connected"))
 }
 
 fn arg_u64(a: &Value, k: &str) -> Result<u64> {
@@ -154,9 +151,11 @@ pub fn call(api: &HidApi, name: &str, a: &Value) -> Result<Value> {
             let v: Vec<Value> = api
                 .device_list()
                 .filter(|i| i.vendor_id() == d::RAZER_VID)
-                .map(|i| json!({"pid":format!("{:04x}",i.product_id()),"interface":i.interface_number(),
+                .map(|i| {
+                    json!({"pid":format!("{:04x}",i.product_id()),"interface":i.interface_number(),
                     "usage_page":format!("{:04x}",i.usage_page()),"usage":format!("{:04x}",i.usage()),
-                    "product":i.product_string()}))
+                    "product":i.product_string()})
+                })
                 .collect();
             json!(v)
         }
@@ -262,12 +261,7 @@ pub fn call(api: &HidApi, name: &str, a: &Value) -> Result<Value> {
             json!("ok")
         }
         "mouse_set_dpi" => {
-            let stages: Vec<(u16, u16)> = a["stages"]
-                .as_array()
-                .context("stages")?
-                .iter()
-                .map(|s| (s[0].as_u64().unwrap_or(800) as u16, s[1].as_u64().unwrap_or(800) as u16))
-                .collect();
+            let stages: Vec<(u16, u16)> = a["stages"].as_array().context("stages")?.iter().map(|s| (s[0].as_u64().unwrap_or(800) as u16, s[1].as_u64().unwrap_or(800) as u16)).collect();
             if stages.is_empty() || stages.len() > 5 || stages.iter().any(|s| s.0 < 100 || s.1 < 100 || s.0 > 35000 || s.1 > 35000) {
                 bail!("1-5 stages, each 100..=35000");
             }

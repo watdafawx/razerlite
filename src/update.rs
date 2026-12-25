@@ -46,7 +46,7 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
                 WinHttpCloseHandle(h);
             }
         };
-        let conn = WinHttpConnect(session, wide(host).as_ptr(), INTERNET_DEFAULT_HTTPS_PORT as u16, 0);
+        let conn = WinHttpConnect(session, wide(host).as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0);
         let req = if conn.is_null() {
             std::ptr::null_mut()
         } else {
@@ -65,14 +65,7 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
             }
             let mut status = 0u32;
             let mut size = 4u32;
-            WinHttpQueryHeaders(
-                req,
-                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                std::ptr::null(),
-                &mut status as *mut u32 as *mut _,
-                &mut size,
-                std::ptr::null_mut(),
-            );
+            WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, std::ptr::null(), &mut status as *mut u32 as *mut _, &mut size, std::ptr::null_mut());
             if status != 200 {
                 return Err(format!("HTTP {status}"));
             }
@@ -114,9 +107,7 @@ pub fn check() -> Result<Option<Update>, String> {
     if !newer(&tag, env!("CARGO_PKG_VERSION")) {
         return Ok(None);
     }
-    let asset = |name: &str| {
-        v["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"] == name).and_then(|x| x["browser_download_url"].as_str()).map(str::to_string))
-    };
+    let asset = |name: &str| v["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"] == name).and_then(|x| x["browser_download_url"].as_str()).map(str::to_string));
     let exe_url = asset(EXE).ok_or("release has no razerlite.exe")?;
     let sums_url = asset("SHA256SUMS.txt").ok_or("release has no SHA256SUMS.txt")?;
     Ok(Some(Update { version: tag, exe_url, sums_url }))
@@ -145,10 +136,7 @@ pub fn apply(u: &Update) -> Result<(), String> {
     }
     let exe = get(&u.exe_url)?;
     let sums = String::from_utf8_lossy(&get(&u.sums_url)?).to_string();
-    let want = sums
-        .lines()
-        .find_map(|l| l.split_once("  ").filter(|(_, n)| n.trim() == EXE).map(|(h, _)| h.trim().to_lowercase()))
-        .ok_or("razerlite.exe missing from SHA256SUMS.txt")?;
+    let want = sums.lines().find_map(|l| l.split_once("  ").filter(|(_, n)| n.trim() == EXE).map(|(h, _)| h.trim().to_lowercase())).ok_or("razerlite.exe missing from SHA256SUMS.txt")?;
     let got = sha256_hex(&exe);
     if got != want {
         return Err(format!("checksum mismatch (got {got})"));

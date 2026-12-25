@@ -12,10 +12,7 @@ pub const MOUSE_PIDS: [u16; 2] = [0x00c1, 0x00c0]; // Viper V3 Pro: dongle, wire
 pub const MOUSE_IFACE: i32 = 0;
 
 pub fn open(api: &HidApi, pid: u16, iface: i32) -> Result<HidDevice> {
-    let info = api
-        .device_list()
-        .find(|d| d.vendor_id() == RAZER_VID && d.product_id() == pid && d.interface_number() == iface)
-        .with_context(|| format!("{pid:04x} not connected"))?;
+    let info = api.device_list().find(|d| d.vendor_id() == RAZER_VID && d.product_id() == pid && d.interface_number() == iface).with_context(|| format!("{pid:04x} not connected"))?;
     Ok(info.open_device(api)?)
 }
 
@@ -89,9 +86,16 @@ pub fn kb_set_thresholds(dev: &HidDevice, cur: &KeyAssign, press: u8, release: u
 pub enum KeyFn {
     Disabled,
     /// HID usage + modifier bits (1 ctrl, 2 shift, 4 alt, 8 win)
-    Key { hid: u8, mods: u8 },
+    Key {
+        hid: u8,
+        mods: u8,
+    },
     /// Key repeated while held, `interval_ms` between presses
-    Turbo { hid: u8, mods: u8, interval_ms: u16 },
+    Turbo {
+        hid: u8,
+        mods: u8,
+        interval_ms: u16,
+    },
     /// See `MOUSE_BUTTONS`
     Mouse(u8),
     DoubleClick,
@@ -106,8 +110,7 @@ pub enum KeyFn {
     Other(u8),
 }
 
-pub const MOUSE_BUTTONS: [(&str, u8); 7] =
-    [("Left click", 1), ("Right click", 2), ("Middle click", 3), ("Back (button 4)", 4), ("Forward (button 5)", 5), ("Scroll up", 9), ("Scroll down", 10)];
+pub const MOUSE_BUTTONS: [(&str, u8); 7] = [("Left click", 1), ("Right click", 2), ("Middle click", 3), ("Back (button 4)", 4), ("Forward (button 5)", 5), ("Scroll up", 9), ("Scroll down", 10)];
 pub const MEDIA_KEYS: [(&str, u16); 10] = [
     ("Play / pause", 205),
     ("Next track", 181),
@@ -213,9 +216,10 @@ pub fn kb_set_brightness(dev: &HidDevice, v: u8) -> Result<()> {
     transact(dev, cmd(3, 0x0f, 0x04), &[1, 0, v], None).map(|_| ())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Effect {
     Off,
+    #[default]
     Static,
     Breathing,
     BreathingRandom,
@@ -225,12 +229,6 @@ pub enum Effect {
     Reactive,
     Starlight,
     StarlightRandom,
-}
-
-impl Default for Effect {
-    fn default() -> Self {
-        Effect::Static
-    }
 }
 
 impl Effect {
@@ -245,18 +243,8 @@ impl Effect {
             _ => Effect::Static,
         }
     }
-    pub const ALL: [Effect; 10] = [
-        Effect::Static,
-        Effect::Spectrum,
-        Effect::WaveRight,
-        Effect::WaveLeft,
-        Effect::Breathing,
-        Effect::BreathingRandom,
-        Effect::Reactive,
-        Effect::Starlight,
-        Effect::StarlightRandom,
-        Effect::Off,
-    ];
+    pub const ALL: [Effect; 10] =
+        [Effect::Static, Effect::Spectrum, Effect::WaveRight, Effect::WaveLeft, Effect::Breathing, Effect::BreathingRandom, Effect::Reactive, Effect::Starlight, Effect::StarlightRandom, Effect::Off];
     pub fn name(self) -> &'static str {
         match self {
             Effect::Off => "Off",
@@ -275,10 +263,7 @@ impl Effect {
         matches!(self, Effect::Static | Effect::Breathing | Effect::Reactive | Effect::Starlight)
     }
     pub fn uses_speed(self) -> bool {
-        matches!(
-            self,
-            Effect::WaveLeft | Effect::WaveRight | Effect::Reactive | Effect::Starlight | Effect::StarlightRandom
-        )
+        matches!(self, Effect::WaveLeft | Effect::WaveRight | Effect::Reactive | Effect::Starlight | Effect::StarlightRandom)
     }
 }
 
@@ -353,8 +338,7 @@ pub fn mouse_get_dpi(dev: &HidDevice) -> Result<(u16, u16)> {
 }
 
 /// HyperPolling codes.
-pub const MOUSE_RATES: [(u16, u8); 7] =
-    [(8000, 0x01), (4000, 0x02), (2000, 0x04), (1000, 0x08), (500, 0x10), (250, 0x20), (125, 0x40)];
+pub const MOUSE_RATES: [(u16, u8); 7] = [(8000, 0x01), (4000, 0x02), (2000, 0x04), (1000, 0x08), (500, 0x10), (250, 0x20), (125, 0x40)];
 
 pub fn mouse_get_polling(dev: &HidDevice) -> Result<u8> {
     Ok(transact(dev, cmd(2, 0x00, 0xc0), &[], None)?.args()[1])

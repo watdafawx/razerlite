@@ -18,6 +18,7 @@ const fn tall(label: &'static str, id: u8) -> Key {
 }
 
 /// id 0 = spacer (no key)
+#[rustfmt::skip] // compact key grid: keep rows as written
 pub const ROWS: &[&[Key]] = &[
     &[
         k("Esc", 110, 1.0), k("", 0, 1.0),
@@ -73,6 +74,7 @@ pub fn label(id: u8) -> &'static str {
 }
 
 /// Default USB HID usage (page 7) for each firmware key id.
+#[rustfmt::skip] // compact lookup table: keep rows as written
 pub fn default_hid(id: u8) -> Option<u8> {
     Some(match id {
         1 => 53, 2 => 30, 3 => 31, 4 => 32, 5 => 33, 6 => 34, 7 => 35, 8 => 36, 9 => 37, 10 => 38,

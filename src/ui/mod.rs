@@ -8,8 +8,8 @@ mod popover;
 pub mod theme;
 mod widgets;
 
-use crate::device::Effect;
 use crate::config::Config;
+use crate::device::Effect;
 use crate::devmcp::{self, DevCmd};
 use crate::state::{Job, Shared, Snapshot};
 use crate::tray::{self, TrayMsg};
@@ -56,12 +56,7 @@ pub fn run(shared: Arc<Shared>, mode: Mode, start_tab: Option<Tab>) -> UiExit {
     let e2 = exit.clone();
     let icon = Arc::new(egui::IconData { rgba: tray::icon_rgba(0, 64), width: 64, height: 64 });
     let viewport = match mode {
-        Mode::Full => egui::ViewportBuilder::default()
-            .with_title("RazerLite")
-            .with_inner_size([1180.0, 820.0])
-            .with_min_inner_size([900.0, 620.0])
-            .with_decorations(false)
-            .with_icon(icon),
+        Mode::Full => egui::ViewportBuilder::default().with_title("RazerLite").with_inner_size([1180.0, 820.0]).with_min_inner_size([900.0, 620.0]).with_decorations(false).with_icon(icon),
         Mode::Popover => {
             let (x, y) = popover_pos();
             egui::ViewportBuilder::default()

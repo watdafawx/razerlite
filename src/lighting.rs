@@ -103,6 +103,7 @@ pub fn key_positions() -> Vec<KeyPos> {
 
 /// Physical position of every matrix cell. Unmapped cells copy the nearest mapped cell in the row,
 /// so an LED we don't know about still shows something sensible.
+#[allow(clippy::needless_range_loop)] // indexes two rows/cols at once; iterators would obscure it
 fn cell_positions(keys: &[KeyPos]) -> [[(f32, f32); COLS]; ROWS] {
     let mut p = [[(f32::NAN, 0.0); COLS]; ROWS];
     for k in keys {
@@ -241,6 +242,7 @@ impl Renderer {
         out
     }
 
+    #[allow(clippy::needless_range_loop)] // indexes the cell grid and the frame buffer together
     pub fn frame(&mut self, layers: &[Layer], t: f32) -> Frame {
         self.presses.retain(|p| t - p.2 < 2.5);
         let mut f = [[[0u8; 3]; COLS]; ROWS];
@@ -352,10 +354,7 @@ fn config_mtime() -> Option<SystemTime> {
 
 /// Background thread in the tray process. Sleeps (1 s checks) while layers are off.
 pub fn spawn() {
-    std::thread::Builder::new()
-        .name("layers".into())
-        .spawn(engine)
-        .ok();
+    std::thread::Builder::new().name("layers".into()).spawn(engine).ok();
 }
 
 fn engine() {
@@ -370,10 +369,7 @@ fn engine() {
     let mut mode_sent = false;
     let mut r = Renderer::new();
     let mut synapse = SynapseCheck::default();
-    let keys: Vec<(u16, f32, f32)> = key_positions()
-        .iter()
-        .filter_map(|k| crate::keymap::default_hid(k.id).and_then(vk_for_hid).map(|vk| (vk, k.x, k.y)))
-        .collect();
+    let keys: Vec<(u16, f32, f32)> = key_positions().iter().filter_map(|k| crate::keymap::default_hid(k.id).and_then(vk_for_hid).map(|vk| (vk, k.x, k.y))).collect();
 
     loop {
         if last_check.elapsed() > Duration::from_secs(1) {

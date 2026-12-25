@@ -32,10 +32,7 @@ impl Img {
         (r, s)
     }
     pub fn uv(&self) -> Rect {
-        Rect::from_min_max(
-            pos2(self.bbox.min.x / self.size.x, self.bbox.min.y / self.size.y),
-            pos2(self.bbox.max.x / self.size.x, self.bbox.max.y / self.size.y),
-        )
+        Rect::from_min_max(pos2(self.bbox.min.x / self.size.x, self.bbox.min.y / self.size.y), pos2(self.bbox.max.x / self.size.x, self.bbox.max.y / self.size.y))
     }
     pub fn paint(&self, p: &egui::Painter, r: Rect, tint: Color32) {
         p.image(self.tex.id(), r, self.uv(), tint);
@@ -67,11 +64,11 @@ fn find(name: &str) -> Option<PathBuf> {
         return None;
     }
     let mut dirs = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(d) = exe.parent() {
-            dirs.push(d.join("assets").join("devices"));
-            dirs.push(d.join("..").join("..").join("assets").join("devices"));
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(d) = exe.parent()
+    {
+        dirs.push(d.join("assets").join("devices"));
+        dirs.push(d.join("..").join("..").join("assets").join("devices"));
     }
     if let Some(a) = std::env::var_os("APPDATA") {
         dirs.push(PathBuf::from(a).join("RazerLite").join("devices"));
