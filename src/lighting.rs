@@ -103,6 +103,7 @@ pub fn key_positions() -> Vec<KeyPos> {
 
 /// Physical position of every matrix cell. Unmapped cells copy the nearest mapped cell in the row,
 /// so an LED we don't know about still shows something sensible.
+#[allow(clippy::needless_range_loop)] // indexes two rows/cols at once; iterators would obscure it
 fn cell_positions(keys: &[KeyPos]) -> [[(f32, f32); COLS]; ROWS] {
     let mut p = [[(f32::NAN, 0.0); COLS]; ROWS];
     for k in keys {
@@ -241,6 +242,7 @@ impl Renderer {
         out
     }
 
+    #[allow(clippy::needless_range_loop)] // indexes the cell grid and the frame buffer together
     pub fn frame(&mut self, layers: &[Layer], t: f32) -> Frame {
         self.presses.retain(|p| t - p.2 < 2.5);
         let mut f = [[[0u8; 3]; COLS]; ROWS];

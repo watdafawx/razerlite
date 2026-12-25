@@ -216,9 +216,10 @@ pub fn kb_set_brightness(dev: &HidDevice, v: u8) -> Result<()> {
     transact(dev, cmd(3, 0x0f, 0x04), &[1, 0, v], None).map(|_| ())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Effect {
     Off,
+    #[default]
     Static,
     Breathing,
     BreathingRandom,
@@ -228,12 +229,6 @@ pub enum Effect {
     Reactive,
     Starlight,
     StarlightRandom,
-}
-
-impl Default for Effect {
-    fn default() -> Self {
-        Effect::Static
-    }
 }
 
 impl Effect {

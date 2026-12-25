@@ -13,20 +13,20 @@ impl App {
         if let Some(_start) = self.recording {
             let evs: Vec<(egui::Key, bool)> =
                 ui.input(|i| i.events.iter().filter_map(|e| if let egui::Event::Key { key, pressed, repeat: false, .. } = e { Some((*key, *pressed)) } else { None }).collect());
-            if !evs.is_empty() {
-                if let Some(m) = self.cfg.macros.get_mut(self.macro_sel) {
-                    for (k, down) in evs {
-                        let now = std::time::Instant::now();
-                        if let Some(last) = self.rec_last {
-                            let ms = now.duration_since(last).as_millis() as u32;
-                            if ms > 0 {
-                                m.steps.push(MacroStep::Delay(ms));
-                            }
+            if !evs.is_empty()
+                && let Some(m) = self.cfg.macros.get_mut(self.macro_sel)
+            {
+                for (k, down) in evs {
+                    let now = std::time::Instant::now();
+                    if let Some(last) = self.rec_last {
+                        let ms = now.duration_since(last).as_millis() as u32;
+                        if ms > 0 {
+                            m.steps.push(MacroStep::Delay(ms));
                         }
-                        self.rec_last = Some(now);
-                        let name = k.name().to_string();
-                        m.steps.push(if down { MacroStep::Down(name) } else { MacroStep::Up(name) });
                     }
+                    self.rec_last = Some(now);
+                    let name = k.name().to_string();
+                    m.steps.push(if down { MacroStep::Down(name) } else { MacroStep::Up(name) });
                 }
             }
             ui.ctx().request_repaint();

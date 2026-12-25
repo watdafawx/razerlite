@@ -16,7 +16,8 @@ pub struct KeyDrag {
     remove: bool,
 }
 
-const PRESETS: [(&str, &str, f32, f32, Option<(f32, f32)>); 4] = [
+type Preset = (&'static str, &'static str, f32, f32, Option<(f32, f32)>);
+const PRESETS: [Preset; 4] = [
     ("Typing", "2.0 / 1.5 mm, all keys", 2.0, 1.5, None),
     ("Gaming", "WASD 1.5 / 1.3, rest 2.0 / 1.5", 2.0, 1.5, Some((1.5, 1.3))),
     ("Light touch", "1.5 / 1.2 mm, all keys", 1.5, 1.2, None),
@@ -159,36 +160,36 @@ impl App {
             self.drag = Some(KeyDrag { origin, base, remove });
         }
         let mut marquee = None;
-        if let (Some(dg), Some(pt)) = (&self.drag, pointer) {
-            if resp.dragged() {
-                let m = Rect::from_two_pos(dg.origin, pt);
-                marquee = Some(m);
-                let mut s = dg.base.clone();
-                for (id, _, kr) in &rects {
-                    if kr.intersects(m) {
-                        if dg.remove {
-                            s.remove(id);
-                        } else {
-                            s.insert(*id);
-                        }
+        if let (Some(dg), Some(pt)) = (&self.drag, pointer)
+            && resp.dragged()
+        {
+            let m = Rect::from_two_pos(dg.origin, pt);
+            marquee = Some(m);
+            let mut s = dg.base.clone();
+            for (id, _, kr) in &rects {
+                if kr.intersects(m) {
+                    if dg.remove {
+                        s.remove(id);
+                    } else {
+                        s.insert(*id);
                     }
                 }
-                self.sel = s;
             }
+            self.sel = s;
         }
         if resp.drag_stopped() {
             self.drag = None;
         }
-        if resp.clicked() {
-            if let Some(id) = pointer.and_then(key_at) {
-                if self.kb_sub == Sub::Customize && !ui.input(|i| i.modifiers.ctrl || i.modifiers.shift) {
-                    self.sel.clear();
-                    self.sel.insert(id);
-                } else if !self.sel.remove(&id) {
-                    self.sel.insert(id);
-                }
-                self.on_key_selected(kb);
+        if resp.clicked()
+            && let Some(id) = pointer.and_then(key_at)
+        {
+            if self.kb_sub == Sub::Customize && !ui.input(|i| i.modifiers.ctrl || i.modifiers.shift) {
+                self.sel.clear();
+                self.sel.insert(id);
+            } else if !self.sel.remove(&id) {
+                self.sel.insert(id);
             }
+            self.on_key_selected(kb);
         }
 
         // keys
@@ -271,11 +272,11 @@ impl App {
     fn on_key_selected(&mut self, kb: &crate::state::KbState) {
         if self.sel.len() == 1 {
             let id = *self.sel.iter().next().unwrap();
-            if let Some(&(pr, rl)) = kb.thresholds.get(&id) {
-                if pr != d::KB_DEFAULT {
-                    self.press_mm = (d::byte_to_mm(pr) * 10.0).round() / 10.0;
-                    self.release_mm = (d::byte_to_mm(rl) * 10.0).round() / 10.0;
-                }
+            if let Some(&(pr, rl)) = kb.thresholds.get(&id)
+                && pr != d::KB_DEFAULT
+            {
+                self.press_mm = (d::byte_to_mm(pr) * 10.0).round() / 10.0;
+                self.release_mm = (d::byte_to_mm(rl) * 10.0).round() / 10.0;
             }
             if let Some(f) = kb.functions.get(&(id, self.layer)) {
                 self.load_remap(id, *f);
@@ -730,11 +731,11 @@ impl App {
                     if l.kind.uses_color() {
                         changed |= ui.color_edit_button_srgb(&mut l.color).changed();
                     }
-                    if l.kind != Kind::Static {
-                        if let Some(s) = seg(ui, &["Fast", "Medium", "Slow"], Some(l.speed.clamp(1, 3) as usize - 1), false) {
-                            l.speed = s as u8 + 1;
-                            changed = true;
-                        }
+                    if l.kind != Kind::Static
+                        && let Some(s) = seg(ui, &["Fast", "Medium", "Slow"], Some(l.speed.clamp(1, 3) as usize - 1), false)
+                    {
+                        l.speed = s as u8 + 1;
+                        changed = true;
                     }
                     if l.kind.is_overlay() {
                         ui.label(RichText::new("on top").size(11.0).color(MUT));

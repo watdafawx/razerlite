@@ -46,7 +46,7 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
                 WinHttpCloseHandle(h);
             }
         };
-        let conn = WinHttpConnect(session, wide(host).as_ptr(), INTERNET_DEFAULT_HTTPS_PORT as u16, 0);
+        let conn = WinHttpConnect(session, wide(host).as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0);
         let req = if conn.is_null() {
             std::ptr::null_mut()
         } else {

@@ -546,6 +546,10 @@ fn level_alerts(b: u8, charging: bool, levels: &[u8], alerted: &[u8]) -> (Option
     (fresh.into_iter().min(), keep)
 }
 
+pub fn toast(title: &str, body: &str) {
+    let _ = tauri_winrt_notification::Toast::new(tauri_winrt_notification::Toast::POWERSHELL_APP_ID).title(title).text1(body).show();
+}
+
 #[cfg(test)]
 mod level_tests {
     use super::level_alerts;
@@ -565,8 +569,4 @@ mod level_tests {
         // Jumping past two levels at once announces only the lower one.
         assert_eq!(level_alerts(15, false, &lv, &[]).0, Some(20));
     }
-}
-
-pub fn toast(title: &str, body: &str) {
-    let _ = tauri_winrt_notification::Toast::new(tauri_winrt_notification::Toast::POWERSHELL_APP_ID).title(title).text1(body).show();
 }
