@@ -75,6 +75,8 @@ pub struct MouseRemap {
     play: Play,
     times: u8,
     confirm_reset: bool,
+    /// What the buttons read like once the last save has landed; then unused macro slots go.
+    tidy: Option<mb::Table>,
     /// What the controls were last loaded from
     loaded: Option<(u8, u8, BtnFn)>,
 }
@@ -98,6 +100,7 @@ impl Default for MouseRemap {
             play: Play::Times(1),
             times: 1,
             confirm_reset: false,
+            tidy: None,
             loaded: None,
         }
     }
@@ -284,6 +287,12 @@ impl App {
         let cur = table.get(&(sel, layer)).copied().unwrap_or(BtnFn::Disabled);
         let mut rm = std::mem::take(&mut self.mouse_remap);
         rm.load(&self.cfg, cur);
+        if rm.tidy.as_ref() == Some(table) {
+            rm.tidy = None;
+            if macros::drop_unused(&mut self.cfg, table) {
+                self.cfg.save();
+            }
+        }
         two_panels(ui, |ui, ui2| {
             let name = mb::button(sel).map(|b| b.name).unwrap_or("");
             panel(ui, &format!("{name}{}", if layer == mb::HYPERSHIFT { "  ·  Hypershift" } else { "" }), |ui| {
@@ -312,7 +321,7 @@ impl App {
                     None => self.cfg.macros.get(rm.macro_idx).is_some_and(|x| macros::lookup(&self.cfg, cur).is_none_or(|(b, _)| b.macro_id != x.id || b.play != rm.play_mode())),
                 };
                 if !safe {
-                    ui.label(RichText::new(mb::NO_LEFT_CLICK).color(WARN).size(12.5));
+                    note(ui, mb::NO_LEFT_CLICK, WARN);
                 }
                 if primary(ui, "Save to mouse", safe && changed && !self.snap.busy).clicked() {
                     let f = match want {
@@ -323,11 +332,14 @@ impl App {
                         }),
                     };
                     if let Some(f) = f {
+                        let mut after = table.clone();
+                        after.insert((sel, layer), f);
+                        rm.tidy = Some(after);
                         self.send(Job::MouseButton { button: sel, layer, f });
                     }
                 }
                 if rm.kind == Kind::Macro && changed && slots_full(&self.cfg, &rm, table) {
-                    ui.label(RichText::new("All 12 macro slots are in use. Take a macro off another button first.").color(WARN).size(12.5));
+                    note(ui, "All 12 macro slots are in use. Take a macro off another button first.", WARN);
                 }
             });
             let ui = ui2;
@@ -337,7 +349,7 @@ impl App {
                     rm.layer = i as u8;
                 }
                 if layer == mb::HYPERSHIFT && !mb::BUTTONS.iter().any(|b| table.get(&(b.code, mb::STANDARD)) == Some(&BtnFn::Hypershift)) {
-                    ui.label(RichText::new("No button is set to Hypershift yet, so this layer can't be reached. Set one on the Standard layer.").color(WARN).size(12.5));
+                    note(ui, "No button is set to Hypershift yet, so this layer can't be reached. Set one on the Standard layer.", WARN);
                 }
                 ui.add_space(10.0);
                 let changed: Vec<String> = mb::BUTTONS
@@ -366,6 +378,7 @@ impl App {
                         }
                     } else {
                         if primary(ui, "Restore all buttons", true).clicked() {
+                            rm.tidy = Some(mb::default_table());
                             self.send(Job::MouseButtonsReset);
                             rm.confirm_reset = false;
                         }

@@ -54,15 +54,33 @@ Drag to select keys (Alt+drag removes, click toggles, Ctrl+click adds).
   streams frames to the keyboard (~20 fps, nothing saved to onboard memory). Needs the tray app running and Synapse closed.
   Hover an effect or color to preview it on the drawn keyboard.
 
-**Mouse (Viper V3 Pro, PID 0x00C1 dongle / 0x00C0 wired)**: Performance / Power tabs.
+**Mouse (Viper V3 Pro, PID 0x00C1 dongle / 0x00C0 wired)**: Customize / Performance / Power tabs.
+- Button remapping: all 8 buttons (left, right, wheel click, scroll up/down, back, forward, DPI), Standard and
+  Hypershift layer. Mouse buttons, double click, any key + Ctrl/Shift/Alt/Win, turbo, media keys, DPI
+  (cycle, up, down, stage, a DPI while held), sleep/wake, Hypershift, disable, macros.
+  Saved on the mouse. RazerLite refuses a change that leaves no plain left click, reads every write back
+  (and undoes it if it didn't stick), and has "Restore default buttons".
 - DPI stages (1–5), active stage, polling rate 125–8000 Hz
 - Battery and charging, sleep timer, low-battery warning level
+- Game profiles (Performance tab): pick a running program or type its `.exe`; while it's in front the mouse uses
+  the chosen DPI stage and polling rate, then goes back. The tray app reacts to window switches, it doesn't poll,
+  and ignores quick alt-tabs (back after 2 s). DPI is set live without saving; the polling rate has no known live-only
+  command, so it's written only when it differs.
 
 **Macros**: record keys with delays (recorded / fixed 20 ms / none), edit, stored in
-`%APPDATA%\RazerLite\config.json`. Not yet written to the keyboard (needs Synapse's macro-memory commands
-decoded and tested), so they can't be assigned to keys yet.
+`%APPDATA%\RazerLite\config.json`. Ctrl, Shift, Alt and Win are recorded too. Assign one to a mouse button in
+Viper V3 Pro > Customize: play 1 or more times, repeat while held, or toggle.
+- The mouse has no macro memory. The button sends an unused key (F13–F24, 12 slots) and the **tray app** plays the macro.
+  Without the tray app the button still sends that F-key, which most programs ignore.
+- Keys the macro holds are released when it's stopped, when you quit RazerLite, and on the lock screen.
+- Only real key presses start a macro, not ones other programs send. A keyboard with its own F13–F24 keys
+  also starts the macro on that slot.
+- Windows blocks macros in programs that run as administrator, unless RazerLite does too. Some games' anti-cheat
+  ignores or forbids simulated keys.
+- **Keyboard keys can't play macros**: writing macros to this keyboard is untested
+  ([notes](docs/agents/macro-protocol.md)).
 
-**Not yet**: mouse button remapping (different command, not decoded), onboard macros.
+**Not yet**: onboard keyboard macros.
 
 **Not available**: Rapid Trigger and Snap Tap. On the V2 Analog these run inside Synapse's software
 (it reads the live analog stream and injects keys through its filter driver). The keyboard firmware
@@ -93,12 +111,14 @@ cargo build --release
 
 ## Dev: UI without devices, and driving the app
 
-- `razerlite --demo` uses fake devices and writes nothing (it does share the real config.json).
+- `razerlite --demo` uses fake devices and writes nothing (settings go to `config.demo.json`).
 - `razerlite --demo --dev-mcp --tray` also starts an HTTP MCP server on `127.0.0.1:47851/mcp`
   (env `RAZERLITE_MCP_PORT`). Tools: `open {mode}`, `close`, `ui_state`, `navigate {tab, sub}`,
   `screenshot` (PNG, also saved to `%TEMP%\razerlite-shot.png`), `click`, `hover`, `drag`, `key`, `type`,
-  `scroll`, plus all device tools below. The tray process answers `open` and forwards window tools to the
+  `scroll`, `macro_press {slot, down}` (as if the mouse sent F13–F24), plus all device tools below. The tray process answers `open` and forwards window tools to the
   window process on port+1. With the dev server on, the popover doesn't close on focus loss.
+- Demo mode shows macros and game switches but doesn't listen for the macro keys. Debug builds do with
+  `RAZERLITE_TEST_INJECTED=1`, which also accepts simulated key presses.
 - `RAZERLITE_LOG=1` logs tray events and panics to `%TEMP%\razerlite.log`.
 - Fast builds: `cargo build --profile fast` (~10 s incremental) → `target\fast\razerlite.exe`.
 
@@ -112,8 +132,8 @@ claude mcp add razerlite -- C:\path\to\razerlite.exe --mcp
 
 Tools: `list_interfaces`, `state`, `kb_keys`, `kb_set_actuation`, `kb_set_debounce`, `kb_set_polling`,
 `kb_set_brightness`, `kb_set_effect`, `mouse_set_dpi`, `mouse_set_polling`, `mouse_set_sleep`,
-`mouse_set_low_battery`, and `raw` (send any 90-byte report; writes need `allow_write`,
-calibration class 0xFE and bootloader/reset IDs are blocked).
+`mouse_set_low_battery`, `mouse_buttons`, `mouse_set_button`, `mouse_reset_buttons`, and `raw` (send any 90-byte
+report; writes need `allow_write`; calibration class 0xFE, bootloader/reset IDs and mouse button writes are blocked).
 
 ## Protocol notes
 
@@ -128,7 +148,8 @@ Keyboard control interface: MI_03 (usage page 0x0C). Mouse: MI_00 (usage page 0x
 | KB polling | `00:85` | `00:05` | 1=1000, 2=500, 8=125 Hz |
 | Lighting | `0f:82` | `0f:02` | `[1, 0, effect, …]` (OpenRazer extended matrix) |
 | Brightness | `0f:84` | `0f:04` | `[1, 0, value]` |
-| Mouse DPI | `04:85` | `04:05` | `[1, xHi, xLo, yHi, yLo, 0, 0]` |
+| Mouse DPI | `04:85` | `04:05` | `[1, xHi, xLo, yHi, yLo, 0, 0]`; first byte 0 = live only, not saved |
+| Mouse buttons | `02:8c` | `02:0c` | `[1, button, layer, fnType, fnLen, fnData(5)]`, codes in `src/mouse_buttons.rs` |
 | DPI stages | `04:86` | `04:06` | `[1, active, count, {id, x(2), y(2), 0, 0}…]` |
 | Mouse polling | `00:c0` | `00:40` | `[0, code]` 1=8k 2=4k 4=2k 8=1k 0x10=500 0x20=250 0x40=125 |
 | Battery / charging | `07:80` / `07:84` | | `args[1]` 0–255 |
@@ -137,3 +158,6 @@ Keyboard control interface: MI_03 (usage page 0x0C). Mouse: MI_00 (usage page 0x
 
 Key IDs follow the Razer matrix (W=18, A=31, S=32, D=33); full table in `src/keymap.rs`.
 All of this was read out of Synapse 4's own device code (cached JS in `%LOCALAPPDATA%\Razer\RazerAppEngine`).
+
+The mouse button and live DPI commands come from [freenapse](https://github.com/MatthewSaintBull/freenapse) (MIT, see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).

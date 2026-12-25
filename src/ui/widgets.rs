@@ -120,7 +120,15 @@ pub fn panel<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 pub fn hint(ui: &mut Ui, text: &str) {
-    ui.label(egui::RichText::new(text).color(MUT).size(12.5));
+    note(ui, text, MUT);
+}
+
+/// Small text that wraps with a ragged right edge, also in panels that stretch their rows.
+pub fn note(ui: &mut Ui, text: &str, color: Color32) {
+    let mut job = egui::text::LayoutJob::simple(text.to_owned(), egui::FontId::proportional(12.5), color, ui.available_width());
+    job.justify = false;
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    ui.label(galley);
 }
 
 /// Slider row: label, slider, value.

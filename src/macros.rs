@@ -57,6 +57,13 @@ pub fn bind(cfg: &mut Config, idx: usize, play: Play, buttons: &Table) -> Option
     Some(slot)
 }
 
+/// Forgets bindings no button uses, so their F-keys go back to normal. True if any went.
+pub fn drop_unused(cfg: &mut Config, buttons: &Table) -> bool {
+    let n = cfg.mouse_macros.len();
+    cfg.mouse_macros.retain(|b| buttons.values().any(|f| f.macro_slot() == Some(b.slot)));
+    cfg.mouse_macros.len() != n
+}
+
 /// The binding behind a button function, if it is a macro carrier, and the macro if it still exists.
 pub fn lookup(cfg: &Config, f: BtnFn) -> Option<(MacroBind, Option<&Macro>)> {
     let slot = f.macro_slot()?;
@@ -659,6 +666,9 @@ mod tests {
         // A deleted macro's id is not reused while a button still points at it.
         assert_eq!(bind(&mut cfg, 1, Play::Held, &t), Some(1));
         assert_eq!(cfg.macros[1].id, 3);
+        assert!(drop_unused(&mut cfg, &t), "slot 1 is on no button");
+        assert_eq!(cfg.mouse_macros.iter().map(|b| b.slot).collect::<Vec<_>>(), [0]);
+        assert!(!drop_unused(&mut cfg, &t));
         for s in 0..12 {
             t.insert((s + 100, 0), BtnFn::macro_carrier(s));
         }

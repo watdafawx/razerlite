@@ -193,12 +193,28 @@ fn processes(mut f: impl FnMut(u32, String)) {
     }
 }
 
+/// Process behind a window. A program that stops responding for a few seconds is covered by a
+/// "ghost" window of dwm.exe: look through it, or a stuttering game would count as left.
+fn window_pid(hwnd: windows_sys::Win32::Foundation::HWND) -> u32 {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    // Exported by user32 but in no header, so looked up by name.
+    static REAL: std::sync::OnceLock<Option<unsafe extern "system" fn(HWND) -> HWND>> = std::sync::OnceLock::new();
+    let real = REAL.get_or_init(|| unsafe {
+        let user32 = GetModuleHandleW(windows_sys::core::w!("user32.dll"));
+        GetProcAddress(user32, c"HungWindowFromGhostWindow".as_ptr().cast()).map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "system" fn(HWND) -> HWND>(f))
+    });
+    let hung = real.map_or(std::ptr::null_mut(), |f| unsafe { f(hwnd) });
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(if hung.is_null() { hwnd } else { hung }, &mut pid) };
+    pid
+}
+
 /// File name of the program in the foreground. Uses the process list, so it also works for
 /// games that don't let other programs open them.
 pub fn foreground_exe() -> Option<String> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
-    let mut pid = 0;
-    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
+    let pid = window_pid(unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() });
     let mut name = None;
     if pid != 0 {
         processes(|p, n| {
@@ -221,9 +237,7 @@ pub fn running_apps() -> Vec<(String, String)> {
             if IsWindowVisible(hwnd) != 0 && GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW == 0 {
                 let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
                 if n > 0 {
-                    let mut pid = 0;
-                    GetWindowThreadProcessId(hwnd, &mut pid);
-                    out.push((pid, String::from_utf16_lossy(&buf[..n as usize])));
+                    out.push((window_pid(hwnd), String::from_utf16_lossy(&buf[..n as usize])));
                 }
             }
         }

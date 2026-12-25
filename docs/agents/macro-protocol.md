@@ -1,6 +1,6 @@
 # Onboard macros and macro key assignment
 
-Research notes from public code. Nothing here was sent to a real device by this repo.
+Research notes from public code. Nothing here was sent to a real device by this repo, except where noted.
 
 Sources (read on 2026-12-25; paths below are relative to each repo):
 
@@ -150,8 +150,13 @@ existing macro binding. `KeyFn` shows types 3, 4, 5 and 15 as `Other` and cannot
 ### Mouse buttons (for reference)
 
 `02:0C` / `02:8C`: `[profile, button, hypershift, fnType, fnLen, d0…d4]`. SB sends data
-size `0x50`, FN `0x0A`. FN covers the Viper V3 Pro's buttons; this repo has not implemented
-them yet.
+size `0x50`, FN `0x0A`. This repo implements FN's form in `src/mouse_buttons.rs` (macros on
+mouse buttons: `src/macros.rs`).
+
+Read on a real Viper V3 Pro (dongle `00C1`, reads only): all 8 buttons answer on both layers,
+an unknown button returns fail, and **the layer byte in the reply is always 1**, whichever
+layer was asked for. So a reply doesn't prove which layer it is about; `set()` reads both
+layers back after a write. No write has been tried on real hardware yet.
 
 ## Which devices have macro memory
 

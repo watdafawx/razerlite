@@ -28,7 +28,10 @@ impl App {
                 for (i, g) in self.cfg.games.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
                         changed |= switch(ui, &mut g.on).changed();
-                        ui.add_sized(vec2(210.0, 22.0), egui::Label::new(RichText::new(&g.exe).color(if g.on { FG } else { DIM })).truncate().halign(Align::Min));
+                        ui.allocate_ui_with_layout(vec2(210.0, 22.0), Layout::left_to_right(Align::Center), |ui| {
+                            ui.set_min_width(210.0);
+                            ui.add(egui::Label::new(RichText::new(&g.exe).color(if g.on { FG } else { DIM })).truncate());
+                        });
                         let n = m.stages.stages.len();
                         let label = match g.stage {
                             None => "Keep DPI".to_string(),
@@ -44,7 +47,7 @@ impl App {
                             }
                         });
                         let hz = |v: Option<u16>| v.map(|h| format!("{h} Hz")).unwrap_or("Keep polling rate".into());
-                        egui::ComboBox::from_id_salt(("game_hz", i)).width(150.0).selected_text(hz(g.polling)).show_ui(ui, |ui| {
+                        egui::ComboBox::from_id_salt(("game_hz", i)).width(150.0).height(330.0).selected_text(hz(g.polling)).show_ui(ui, |ui| {
                             for v in std::iter::once(None).chain(RATES.map(Some)) {
                                 changed |= ui.selectable_value(&mut g.polling, v, hz(v)).changed();
                             }
@@ -87,7 +90,7 @@ impl App {
                     if apps.is_empty() {
                         hint(ui, "No programs with a window. Start the game first, or type its .exe name.");
                     }
-                    egui::ScrollArea::vertical().id_salt("apps").max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
+                    egui::ScrollArea::vertical().id_salt("apps").max_height(220.0).min_scrolled_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
                         for (exe, title) in apps {
                             let t: String = title.chars().take(60).collect();
                             if super::list_row(ui, exe, &t, false).clicked() {
