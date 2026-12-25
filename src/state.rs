@@ -466,14 +466,14 @@ impl Io {
         };
         let profs = d::kb_profiles(kb)?;
         self.profile = profs.active;
-        let (eff, color) = d::kb_get_effect(kb).unwrap_or((1, [68, 214, 44]));
+        let (effect, color) = d::kb_get_effect(kb).map(|(e, c, _)| (e, c)).unwrap_or((Effect::Static, [68, 214, 44]));
         let st = KbState {
             fw: d::firmware(kb).unwrap_or_default(),
             profile: profs.active,
             debounce: d::kb_get_debounce(kb).unwrap_or_default(),
             polling: d::kb_get_polling(kb).unwrap_or(1),
             brightness: d::kb_get_brightness(kb).unwrap_or(255),
-            effect: Effect::from_code(eff),
+            effect,
             color,
             ..Default::default()
         };

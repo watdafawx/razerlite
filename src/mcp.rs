@@ -162,10 +162,10 @@ pub fn call(api: &HidApi, name: &str, a: &Value) -> Result<Value> {
         "state" => {
             let kbv = kb(api).and_then(|k| {
                 let p = d::kb_profiles(&k)?;
-                let (eff, rgb) = d::kb_get_effect(&k)?;
+                let (eff, rgb, code) = d::kb_get_effect(&k)?;
                 Ok(json!({"firmware":d::firmware(&k)?,"profiles":p.ids,"active_profile":p.active,
                     "debounce_ms":d::kb_get_debounce(&k)?,"polling_code":d::kb_get_polling(&k)?,
-                    "brightness":d::kb_get_brightness(&k)?,"effect_code":eff,"effect_rgb":rgb}))
+                    "brightness":d::kb_get_brightness(&k)?,"effect":eff.name(),"effect_code":code,"effect_rgb":rgb}))
             });
             let mv = mouse(api).and_then(|m| {
                 let s = d::mouse_get_stages(&m)?;
