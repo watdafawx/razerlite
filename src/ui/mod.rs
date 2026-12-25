@@ -370,6 +370,9 @@ impl eframe::App for App {
         tray::sync(&self.snap);
         self.handle_tray(ctx);
         self.handle_dev(ctx);
+        if tray::close_requested() {
+            self.close(ctx, UiExit::Closed);
+        }
         if !self.pending_input.is_empty() {
             ctx.request_repaint();
         }

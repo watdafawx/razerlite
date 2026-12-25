@@ -8,7 +8,7 @@ use hidapi::{HidApi, HidDevice};
 pub const RAZER_VID: u16 = 0x1532;
 pub const KB_PID: u16 = 0x0266; // Huntsman V2 Analog
 pub const KB_IFACE: i32 = 3;
-pub const MOUSE_PIDS: [u16; 2] = [0x00c1, 0x00c0]; // Viper V3 Pro: dongle, wired
+pub const MOUSE_PIDS: [u16; 2] = [0x00c0, 0x00c1]; // Viper V3 Pro: wired (the live one when present), dongle
 pub const MOUSE_IFACE: i32 = 0;
 
 pub fn open(api: &HidApi, pid: u16, iface: i32) -> Result<HidDevice> {
@@ -232,13 +232,18 @@ pub enum Effect {
 }
 
 impl Effect {
-    pub fn from_code(c: u8) -> Self {
-        match c {
+    /// Decode the args of a "get effect" reply, laid out like `effect_args`:
+    /// [storage, led, effect, wave direction | breathing mode, speed, colour count, r, g, b].
+    pub fn from_reply(a: &[u8]) -> Self {
+        match a[2] {
             0 => Effect::Off,
+            2 if a[5] == 0 => Effect::BreathingRandom,
             2 => Effect::Breathing,
             3 => Effect::Spectrum,
+            4 if a[3] == 2 => Effect::WaveLeft,
             4 => Effect::WaveRight,
             5 => Effect::Reactive,
+            7 if a[5] == 0 => Effect::StarlightRandom,
             7 => Effect::Starlight,
             _ => Effect::Static,
         }
@@ -267,11 +272,11 @@ impl Effect {
     }
 }
 
-/// Extended-matrix effect (class 0x0F id 0x02). `speed` 1 (fast) ..= 3 (slow).
-pub fn kb_set_effect(dev: &HidDevice, e: Effect, rgb: [u8; 3], speed: u8) -> Result<()> {
+/// Arguments of the extended-matrix effect command. `speed` 1 (fast) ..= 3 (slow).
+fn effect_args(e: Effect, rgb: [u8; 3], speed: u8) -> Vec<u8> {
     let [r, g, b] = rgb;
     let s = speed.clamp(1, 3);
-    let args: Vec<u8> = match e {
+    match e {
         Effect::Off => vec![1, 0, 0x00],
         Effect::Static => vec![1, 0, 0x01, 0, 0, 1, r, g, b],
         Effect::Breathing => vec![1, 0, 0x02, 1, 0, 1, r, g, b],
@@ -282,14 +287,19 @@ pub fn kb_set_effect(dev: &HidDevice, e: Effect, rgb: [u8; 3], speed: u8) -> Res
         Effect::Reactive => vec![1, 0, 0x05, 0, s, 1, r, g, b],
         Effect::Starlight => vec![1, 0, 0x07, 0, s, 1, r, g, b],
         Effect::StarlightRandom => vec![1, 0, 0x07, 0, s, 0],
-    };
-    transact(dev, cmd(0x0c, 0x0f, 0x02), &args, None).map(|_| ())
+    }
 }
 
-pub fn kb_get_effect(dev: &HidDevice) -> Result<(u8, [u8; 3])> {
+/// Extended-matrix effect (class 0x0F id 0x02).
+pub fn kb_set_effect(dev: &HidDevice, e: Effect, rgb: [u8; 3], speed: u8) -> Result<()> {
+    transact(dev, cmd(0x0c, 0x0f, 0x02), &effect_args(e, rgb, speed), None).map(|_| ())
+}
+
+/// The stored effect, its colour and the raw effect code.
+pub fn kb_get_effect(dev: &HidDevice) -> Result<(Effect, [u8; 3], u8)> {
     let r = transact(dev, cmd(80, 0x0f, 0x82), &[1, 0], None)?;
     let a = r.args();
-    Ok((a[2], [a[6], a[7], a[8]]))
+    Ok((Effect::from_reply(a), [a[6], a[7], a[8]], a[2]))
 }
 
 // ---------------------------------------------------------------- mouse
@@ -383,6 +393,33 @@ mod tests {
         assert!((byte_to_mm(0x8f) - 2.02).abs() < 0.02);
         assert_ne!(mm_to_byte(0.0), KB_DEFAULT);
         assert_ne!(mm_to_byte(9.0), KB_DEFAULT);
+    }
+
+    /// A reply is the stored set arguments, zero-padded to 80 bytes.
+    fn reply(args: &[u8]) -> [u8; 80] {
+        let mut a = [0; 80];
+        a[..args.len()].copy_from_slice(args);
+        a
+    }
+
+    #[test]
+    fn every_effect_round_trips() {
+        for e in Effect::ALL {
+            for speed in 1..=3 {
+                assert_eq!(Effect::from_reply(&reply(&effect_args(e, [1, 2, 3], speed))), e, "speed {speed}");
+            }
+        }
+    }
+
+    #[test]
+    fn effect_replies() {
+        // Read from the keyboard while it ran Spectrum.
+        assert_eq!(Effect::from_reply(&reply(&[1, 0, 3])), Effect::Spectrum);
+        assert_eq!(Effect::from_reply(&reply(&[1, 0, 4, 2, 0x28])), Effect::WaveLeft);
+        // Two-colour breathing (set by Synapse) is still breathing with a colour.
+        assert_eq!(Effect::from_reply(&reply(&[1, 0, 2, 2, 0, 2, 255, 0, 0, 0, 0, 255])), Effect::Breathing);
+        // Custom frames mode has no stored effect of ours.
+        assert_eq!(Effect::from_reply(&reply(&[1, 0, 8])), Effect::Static);
     }
 
     #[test]

@@ -6,12 +6,13 @@ use crate::state::{Shared, Snapshot};
 use crate::ui::Mode;
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::System::Threading::{GetCurrentThreadId, INFINITE};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_OBJECT_0};
+use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentThreadId, INFINITE, SetEvent, TerminateProcess, WaitForSingleObject};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -202,43 +203,66 @@ pub fn run(shared: Arc<Shared>, open_first: Option<Mode>) {
     let mut child: Option<Child> = None;
 
     'main: loop {
-        if let Some(mode) = next.take() {
-            match &child {
-                Some(c) if c.mode == mode => c.focus(),
-                _ => {
-                    if let Some(c) = child.take() {
-                        c.kill();
-                    }
+        if let Some(mode) = next {
+            match &mut child {
+                Some(c) if c.mode == mode && !c.closing() => {
+                    c.focus();
+                    next = None;
+                }
+                // `next` stays queued until the old window process has finished its writes and exited.
+                Some(c) => c.request_close(),
+                None => {
                     child = Child::spawn(mode);
+                    next = None;
                 }
             }
         }
         sync(&shared.get());
 
-        // Wait for a message, the window process to exit, or a pending single click to become a popover.
-        let timeout = match pending_click {
-            Some(t) => dbl.saturating_sub(t.elapsed()).as_millis() as u32,
-            None => INFINITE,
-        };
-        let handles: Vec<_> = child.iter().map(|c| c.handle).collect();
+        // Wait for a message, the window process to close or exit, or a pending single click to become a popover.
+        let click_in = pending_click.map(|t| dbl.saturating_sub(t.elapsed()));
+        let grace_in = child.as_ref().and_then(Child::grace_left);
+        let timeout = [click_in, grace_in].into_iter().flatten().min().map_or(INFINITE, |d| d.as_millis() as u32);
+        let mut handles: Vec<HANDLE> = Vec::new();
+        if let Some(c) = &child {
+            handles.push(c.handle);
+            if !c.window_gone {
+                handles.push(c.gone);
+            }
+        }
         let r = unsafe { MsgWaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, timeout, QS_ALLINPUT) };
-        if !handles.is_empty() && r == 0 {
+        if !handles.is_empty() && r == WAIT_OBJECT_0 {
             let c = child.take().unwrap();
+            let (forced, window_gone) = (c.forced, c.window_gone);
             let code = c.exit_code();
             dlog(format!("child exited {code}"));
-            match code {
-                EXIT_OPEN_FULL => next = Some(Mode::Full),
-                EXIT_OPEN_POPOVER => next = Some(Mode::Popover),
-                EXIT_OPEN_SETTINGS => {
-                    *NEXT_TAB.lock().unwrap() = Some("settings");
-                    next = Some(Mode::Full)
+            // A window the tray closed has nothing to say; a newer request beats the window's own.
+            if !forced {
+                match code {
+                    EXIT_OPEN_FULL if next.is_none() => next = Some(Mode::Full),
+                    EXIT_OPEN_POPOVER if next.is_none() => next = Some(Mode::Popover),
+                    EXIT_OPEN_SETTINGS if next.is_none() => {
+                        *NEXT_TAB.lock().unwrap() = Some("settings");
+                        next = Some(Mode::Full)
+                    }
+                    EXIT_QUIT => break 'main,
+                    _ => {}
                 }
-                EXIT_QUIT => break 'main,
-                _ => {}
             }
-            ignore_clicks_until = Instant::now() + Duration::from_millis(150);
+            if !window_gone {
+                ignore_clicks_until = Instant::now() + Duration::from_millis(150);
+            }
             // Pick up changes the window made (battery, DPI…).
             shared.send(crate::state::Job::Refresh);
+        } else if let Some(c) = &mut child {
+            if handles.len() == 2 && r == WAIT_OBJECT_0 + 1 {
+                c.window_gone = true;
+                ignore_clicks_until = Instant::now() + Duration::from_millis(150);
+            }
+            if c.grace_left() == Some(Duration::ZERO) {
+                dlog("window process hung, terminating it");
+                c.terminate();
+            }
         }
         unsafe {
             let mut msg: MSG = std::mem::zeroed();
@@ -285,25 +309,25 @@ pub fn run(shared: Arc<Shared>, open_first: Option<Mode>) {
             }
             let _ = open_mode;
         }
-        if pending_click.is_some_and(|t| t.elapsed() >= dbl) && next.is_none() {
+        if pending_click.is_some_and(|t| t.elapsed() >= dbl) {
             pending_click = None;
-            match child.as_ref().map(|c| c.mode) {
-                // A click while the popover is open closes it (it usually closed itself on focus loss).
-                Some(Mode::Popover) => {
-                    if let Some(c) = child.take() {
-                        c.kill();
-                    }
+            if next.is_none() {
+                match &mut child {
+                    Some(c) if c.closing() => next = Some(Mode::Popover),
+                    // A click while the popover is open closes it (it usually closed itself on focus loss).
+                    Some(c) if c.mode == Mode::Popover => c.request_close(),
+                    Some(c) => c.focus(),
+                    None => next = Some(Mode::Popover),
                 }
-                Some(Mode::Full) => child.as_ref().unwrap().focus(),
-                None => next = Some(Mode::Popover),
             }
         }
     }
-    if let Some(c) = child.take() {
-        c.kill();
-    }
     shared.remove_waker(waker);
+    // Icon first: the window process may need a moment to finish its writes.
     TRAY.with(|t| *t.borrow_mut() = None);
+    if let Some(c) = child.take() {
+        c.shutdown();
+    }
 }
 
 // ---------------------------------------------------------------- window process
@@ -325,8 +349,17 @@ pub static CHILD_PID: Mutex<Option<u32>> = Mutex::new(None);
 /// closing it frees the GPU driver's memory, so the tray process stays small.
 struct Child {
     mode: Mode,
-    handle: windows_sys::Win32::Foundation::HANDLE,
+    handle: HANDLE,
     pid: u32,
+    /// Set to ask the window process to close.
+    close: HANDLE,
+    /// Signalled by the window process once its window is off screen.
+    gone: HANDLE,
+    /// When the tray asked it to close.
+    asked: Option<Instant>,
+    /// The tray closed a window that was still up, so its exit code means nothing.
+    forced: bool,
+    window_gone: bool,
 }
 
 impl Child {
@@ -357,23 +390,47 @@ impl Child {
         let pid = unsafe { windows_sys::Win32::System::Threading::GetProcessId(info.hProcess) };
         dlog(format!("spawned {mode:?} pid {pid}"));
         *CHILD_PID.lock().unwrap() = Some(pid);
-        Some(Child { mode, handle: info.hProcess, pid })
+        Some(Child { mode, handle: info.hProcess, pid, close: window_event("Close", pid), gone: window_event("Gone", pid), asked: None, forced: false, window_gone: false })
     }
-    fn exit_code(&self) -> u32 {
+    /// On its way out: a new window must be a new process.
+    fn closing(&self) -> bool {
+        self.asked.is_some() || self.window_gone
+    }
+    /// Never kill a window process outright: that could cut a device write in half.
+    fn request_close(&mut self) {
+        if self.asked.is_none() {
+            self.asked = Some(Instant::now());
+            self.forced = !self.window_gone;
+            unsafe { SetEvent(self.close) };
+        }
+    }
+    /// Time left before a process that was asked to close counts as hung.
+    fn grace_left(&self) -> Option<Duration> {
+        self.asked.map(|t| CLOSE_GRACE.saturating_sub(t.elapsed()))
+    }
+    /// Last resort for a hung process.
+    fn terminate(&mut self) {
+        self.asked = Some(Instant::now());
+        unsafe { TerminateProcess(self.handle, 0) };
+    }
+    /// Close it and wait until it has exited.
+    fn shutdown(mut self) {
+        self.request_close();
+        if unsafe { WaitForSingleObject(self.handle, CLOSE_GRACE.as_millis() as u32) } != WAIT_OBJECT_0 {
+            self.terminate();
+        }
+        self.exit_code();
+    }
+    fn exit_code(self) -> u32 {
         let mut code = 0u32;
         unsafe {
             windows_sys::Win32::System::Threading::GetExitCodeProcess(self.handle, &mut code);
-            windows_sys::Win32::Foundation::CloseHandle(self.handle);
+            for h in [self.handle, self.close, self.gone] {
+                CloseHandle(h);
+            }
         }
         *CHILD_PID.lock().unwrap() = None;
         code
-    }
-    fn kill(self) {
-        unsafe {
-            windows_sys::Win32::System::Threading::TerminateProcess(self.handle, 0);
-            windows_sys::Win32::Foundation::CloseHandle(self.handle);
-        }
-        *CHILD_PID.lock().unwrap() = None;
     }
     fn focus(&self) {
         unsafe extern "system" fn cb(hwnd: HWND, lp: isize) -> i32 {
@@ -389,6 +446,59 @@ impl Child {
             1
         }
         unsafe { EnumWindows(Some(cb), self.pid as isize) };
+    }
+}
+
+// ---------------------------------------------------------------- tray <-> window process
+
+/// Longer than the window process's own drain timeout.
+const CLOSE_GRACE: Duration = crate::state::EXIT_TIMEOUT.saturating_add(Duration::from_secs(5));
+static CLOSE_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// A manual-reset event shared by the tray and one window process. Whoever gets there first creates it.
+fn window_event(what: &str, pid: u32) -> HANDLE {
+    let name: Vec<u16> = format!("Local\\RazerLite.Window.{what}.{pid}\0").encode_utf16().collect();
+    unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) }
+}
+
+/// Window process: listen for the tray asking it to close. The window polls `close_requested`.
+pub fn watch_close_request() {
+    let ev = window_event("Close", std::process::id()) as usize;
+    std::thread::Builder::new()
+        .name("close-signal".into())
+        .spawn(move || {
+            if unsafe { WaitForSingleObject(ev as HANDLE, INFINITE) } == WAIT_OBJECT_0 {
+                CLOSE_REQUESTED.store(true, Ordering::Relaxed);
+                if let Some(c) = UI_CTX.lock().unwrap().as_ref() {
+                    c.request_repaint();
+                }
+            }
+        })
+        .ok();
+}
+
+pub fn close_requested() -> bool {
+    CLOSE_REQUESTED.load(Ordering::Relaxed)
+}
+
+/// Window process, once its UI loop has ended: make sure nothing is left on screen (winit only
+/// posts the destroy message, and nobody pumps messages any more) and tell the tray.
+pub fn window_gone() {
+    unsafe extern "system" fn hide(hwnd: HWND, pid: isize) -> i32 {
+        let mut owner = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut owner);
+            if owner == pid as u32 && IsWindowVisible(hwnd) != 0 {
+                ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+        1
+    }
+    let pid = std::process::id();
+    unsafe {
+        EnumWindows(Some(hide), pid as isize);
+        // The handle stays open until the process exits, so the signal isn't lost.
+        SetEvent(window_event("Gone", pid));
     }
 }
 
