@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use hidapi::HidDevice;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 
@@ -35,7 +35,7 @@ fn next_txn() -> u8 {
 }
 
 /// Longer than any healthy transaction. Past it we go ahead unlocked: the reply checks still apply.
-const LOCK_WAIT: Duration = Duration::from_secs(1);
+const LOCK_WAIT: Duration = Duration::from_millis(1500);
 
 /// A named mutex, as a plain integer so it can sit in a static.
 fn named_mutex(name: &str) -> usize {
@@ -146,30 +146,51 @@ fn transact_once(dev: &HidDevice, c: Cmd, args: &[u8], size_override: Option<u8>
     let mut out = [0u8; REPORT_LEN + 1]; // report id 0 prefix
     out[1..].copy_from_slice(&req);
     dev.send_feature_report(&out).context("send_feature_report").map_err(Attempt::Fatal)?;
-    for _ in 0..20 {
+    await_reply(&req, || {
         std::thread::sleep(Duration::from_millis(3));
         let mut inb = [0u8; REPORT_LEN + 1];
-        let n = dev.get_feature_report(&mut inb).context("get_feature_report").map_err(Attempt::Fatal)?;
-        if n < REPORT_LEN {
-            return Err(Attempt::Fatal(anyhow::anyhow!("short reply ({n} bytes)")));
-        }
+        let n = dev.get_feature_report(&mut inb).context("get_feature_report")?;
+        anyhow::ensure!(n >= REPORT_LEN, "short reply ({n} bytes)");
         // hidapi on Windows keeps the report id byte at [0].
         let mut raw = [0u8; REPORT_LEN];
         raw.copy_from_slice(&inb[n - REPORT_LEN..n]);
-        let resp = Response { raw };
-        let ours = raw[1] == req[1] && raw[6] == c.class && raw[7] == c.id;
+        Ok(raw)
+    })
+}
+
+/// How long the buffer may hold something else before we send the request again.
+const RESEND_AFTER: Duration = Duration::from_millis(150);
+/// How long the device may stay busy with our request (the dongle relays it over the air).
+const BUSY_LIMIT: Duration = Duration::from_secs(1);
+
+/// Poll the reply buffer until it holds the answer to `req`. Right after another command it
+/// can still show that one's reply, so a mismatch means "not yet" until `RESEND_AFTER`:
+/// resending at once only restarts the wait, and the next attempt then sees our own old reply.
+fn await_reply(req: &[u8; REPORT_LEN], mut read: impl FnMut() -> Result<[u8; REPORT_LEN]>) -> Result<Response, Attempt> {
+    let start = Instant::now();
+    let mut taken = false;
+    loop {
+        let resp = Response { raw: read().map_err(Attempt::Fatal)? };
+        let raw = &resp.raw;
+        let ours = raw[1] == req[1] && raw[6..8] == req[6..8];
         match resp.status() {
-            Status::Busy | Status::New => continue,
-            _ if !ours => {
-                return Err(Attempt::Retry(anyhow::anyhow!("reply for other command {:02x}:{:02x} (is Synapse busy with the device?)", raw[6], raw[7])));
+            Status::Busy | Status::New => taken |= ours,
+            Status::Ok if ours => return Ok(resp),
+            s if ours => {
+                return Err(Attempt::Fatal(anyhow::anyhow!("device returned {s:?} for {:02x}:{:02x}", req[6], req[7])));
             }
-            Status::Ok => return Ok(resp),
-            s => {
-                return Err(Attempt::Fatal(anyhow::anyhow!("device returned {s:?} for {:02x}:{:02x}", c.class, c.id)));
-            }
+            _ => {}
         }
+        if start.elapsed() < if taken { BUSY_LIMIT } else { RESEND_AFTER } {
+            continue;
+        }
+        // Resending while the device is working on the request would only queue another.
+        return Err(match resp.status() {
+            _ if taken => Attempt::Fatal(anyhow::anyhow!("device stayed busy with {:02x}:{:02x}", req[6], req[7])),
+            Status::Busy | Status::New => Attempt::Retry(anyhow::anyhow!("device stayed busy")),
+            _ => Attempt::Retry(anyhow::anyhow!("no reply to {:02x}:{:02x}, only one for {:02x}:{:02x} (is another program using the device?)", req[6], req[7], raw[6], raw[7])),
+        });
     }
-    Err(Attempt::Retry(anyhow::anyhow!("device stayed busy")))
 }
 
 #[cfg(test)]
@@ -196,6 +217,35 @@ mod tests {
         // A thread that ends while owning it leaves it abandoned, like a killed process.
         std::thread::spawn(move || std::mem::forget(lock(m, Duration::from_secs(1)).expect("free again"))).join().unwrap();
         assert!(lock(m, Duration::from_secs(1)).is_some());
+    }
+
+    fn reply(req: &[u8; REPORT_LEN], status: u8) -> [u8; REPORT_LEN] {
+        let mut r = *req;
+        r[0] = status;
+        r
+    }
+
+    #[test]
+    fn a_leftover_reply_is_waited_out() {
+        let req = build(cmd(7, 0x04, 0x05), &[1], None);
+        let old = reply(&build(cmd(80, 0x04, 0x06), &[1], None), 2);
+        let mut reads = [old, old, old, reply(&req, 1), reply(&req, 2)].into_iter();
+        assert!(await_reply(&req, || Ok(reads.next().unwrap())).is_ok());
+    }
+
+    #[test]
+    fn only_an_unanswered_request_is_sent_again() {
+        let req = build(cmd(7, 0x04, 0x05), &[1], None);
+        let old = reply(&build(cmd(80, 0x04, 0x06), &[1], None), 2);
+        let after = |r: [u8; REPORT_LEN]| {
+            await_reply(&req, move || {
+                std::thread::sleep(Duration::from_millis(3));
+                Ok(r)
+            })
+        };
+        assert!(matches!(after(old), Err(Attempt::Retry(e)) if e.to_string().contains("04:06")));
+        assert!(matches!(after(reply(&req, 1)), Err(Attempt::Fatal(_))), "busy with ours");
+        assert!(matches!(after(reply(&req, 3)), Err(Attempt::Fatal(_))), "refused");
     }
 
     #[test]
